@@ -8,9 +8,9 @@ const userRoleSchema = z.enum(["reader", "operator", "admin"]);
 const principalTypeSchema = z.enum(["user", "service"]);
 const bindingTypeSchema = z.enum(["user", "group"]);
 const communicationsModeSchema = z.enum(["inherit", "local"]);
-const unknownRecordSchema = z.record(z.unknown());
-const stringRecordSchema = z.record(z.string());
-const numberRecordSchema = z.record(z.number());
+const unknownRecordSchema = z.record(z.string(), z.unknown());
+const stringRecordSchema = z.record(z.string(), z.string());
+const numberRecordSchema = z.record(z.string(), z.number());
 const repoSyncExportValueSchema = z.union([z.string(), z.number(), z.null()]);
 const pluginHealthStatusSchema = z.enum(["unknown", "initializing", "healthy", "degraded", "failed", "disabled"]);
 const pluginTierSchema = z.enum(["community", "supported"]);
@@ -126,8 +126,8 @@ export const servicePluginSummaryRecordSchema = strictObject({
   health_check_grace_until: z.string().nullable().optional(),
   helper_available: z.boolean(),
   helper_capabilities: z.array(z.string()),
-  required_helper_capabilities: z.record(z.array(z.string())),
-  missing_helper_capabilities: z.record(z.array(z.string())),
+  required_helper_capabilities: z.record(z.string(), z.array(z.string())),
+  missing_helper_capabilities: z.record(z.string(), z.array(z.string())),
 });
 export type ServicePluginSummaryRecord = z.infer<typeof servicePluginSummaryRecordSchema>;
 export const servicePluginSummaryRecordArraySchema = z.array(servicePluginSummaryRecordSchema);
@@ -231,8 +231,8 @@ export const scheduledTaskRecordSchema = strictObject({
   next_run_at: z.string().nullable().optional(),
   priority: z.number().int(),
   timeout_seconds: z.number().int(),
-  task_payload: z.record(z.unknown()).nullable().optional(),
-  task_parameters: z.record(z.unknown()).nullable().optional(),
+  task_payload: z.record(z.string(), z.unknown()).nullable().optional(),
+  task_parameters: z.record(z.string(), z.unknown()).nullable().optional(),
   expected_outcome: z.unknown().nullable().optional(),
   status: z.string(),
   last_status: z.string().nullable().optional(),
@@ -286,11 +286,11 @@ export const repoSyncResponseSchema = strictObject({
   message: z.string(),
   branch: z.string().nullable().optional(),
   pull_request: repoSyncPullRequestSchema.nullable().optional(),
-  exported: z.record(repoSyncExportValueSchema).nullable().optional(),
-  imported: z.record(z.number()).nullable().optional(),
-  skipped: z.record(z.number()).nullable().optional(),
+  exported: z.record(z.string(), repoSyncExportValueSchema).nullable().optional(),
+  imported: z.record(z.string(), z.number()).nullable().optional(),
+  skipped: z.record(z.string(), z.number()).nullable().optional(),
   warnings: z.array(z.string()).nullable().optional(),
-  cleared: z.record(z.number()).nullable().optional(),
+  cleared: z.record(z.string(), z.number()).nullable().optional(),
 });
 export type RepoSyncResponse = z.infer<typeof repoSyncResponseSchema>;
 
@@ -341,7 +341,7 @@ export const healthResponseSchema = strictObject({
   version: z.string(),
   instance_id: z.string(),
   timestamp: z.string(),
-  components: z.record(componentHealthSchema),
+  components: z.record(z.string(), componentHealthSchema),
 });
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 

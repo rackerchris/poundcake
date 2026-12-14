@@ -177,15 +177,15 @@ const INCIDENT_VISIBLE_LABEL_KEYS = [
 const TICKETING_CHANNELS = new Set(["rackspace_core", "jira", "servicenow", "github", "pagerduty"]);
 
 const workflowStepSchema = z.object({
-  ingredient_id: z.coerce.number().min(1, "Choose an ingredient template"),
-  step_order: z.coerce.number().min(1),
+  ingredient_id: z.coerce.number<number>().min(1, "Choose an ingredient template"),
+  step_order: z.coerce.number<number>().min(1),
   on_success: z.string().min(1),
   run_phase: z.string().min(1),
   run_condition: z.string().min(1),
-  parallel_group: z.coerce.number().min(0),
-  depth: z.coerce.number().min(0),
+  parallel_group: z.coerce.number<number>().min(0),
+  depth: z.coerce.number<number>().min(0),
   operation: z.string().optional(),
-  service_payload_values: z.record(z.any()).optional(),
+  service_payload_values: z.record(z.string(), z.any()).optional(),
   execution_parameters_override_text: z.string().optional(),
 });
 
@@ -194,9 +194,9 @@ const communicationRouteSchema = z.object({
   label: z.string().min(1, "Route label is required"),
   execution_target: z.string().min(1, "Provider is required"),
   destination_target: z.string().optional(),
-  provider_config: z.record(z.any()).default({}),
+  provider_config: z.record(z.string(), z.any()).default({}),
   enabled: z.boolean(),
-  position: z.coerce.number().min(1),
+  position: z.coerce.number<number>().min(1),
 });
 
 const workflowSchema = z.object({
@@ -208,6 +208,10 @@ const workflowSchema = z.object({
   communications_mode: z.enum(["inherit", "local"]),
   communications_routes: z.array(communicationRouteSchema),
 });
+
+type WorkflowFormInput = z.input<typeof workflowSchema>;
+type WorkflowFormValues = z.output<typeof workflowSchema>;
+type WorkflowForm = ReturnType<typeof useForm<WorkflowFormInput, unknown, WorkflowFormValues>>;
 
 const PERMANENT_SUPPRESSION_ENDS_AT = "2099-12-31T23:59:59.000Z";
 
@@ -1547,7 +1551,11 @@ function PluginsPage() {
                         className={`incident-row ${selectedPlugin?.service_type === plugin.service_type ? "active" : ""}`}
                         key={plugin.service_type}
                         type="button"
-                        onClick={() => startTransition(() => navigate(`/config/plugins/${encodeURIComponent(plugin.service_type)}`))}
+                        onClick={() =>
+                          startTransition(() => {
+                            void navigate(`/config/plugins/${encodeURIComponent(plugin.service_type)}`);
+                          })
+                        }
                       >
                         <div>
                           <strong>{titleize(plugin.service_type)}</strong>
@@ -2323,7 +2331,11 @@ function OrdersPage() {
                   className={`incident-row ${timelineTargetId === incident.id ? "active" : ""}`}
                   key={incident.id}
                   type="button"
-                  onClick={() => startTransition(() => navigate(`/incidents/${incident.id}`))}
+                  onClick={() =>
+                    startTransition(() => {
+                      void navigate(`/incidents/${incident.id}`);
+                    })
+                  }
                 >
                   <div>
                     <strong>{incident.alert_group_name}</strong>
@@ -4539,7 +4551,7 @@ function CommunicationPolicyPage() {
     queryFn: () => apiGet("/api/v1/communications/policy", communicationPolicyRecordSchema),
   });
 
-  const form = useForm<z.infer<typeof communicationsPolicySchema>>({
+  const form = useForm<z.input<typeof communicationsPolicySchema>, unknown, z.output<typeof communicationsPolicySchema>>({
     resolver: zodResolver(communicationsPolicySchema),
     defaultValues: {
       routes: [],
@@ -4877,7 +4889,7 @@ function RecipesPage() {
     onError: (error) => notify("error", getErrorMessage(error)),
   });
 
-  const form = useForm<z.infer<typeof workflowSchema>>({
+  const form = useForm<WorkflowFormInput, unknown, WorkflowFormValues>({
     resolver: zodResolver(workflowSchema),
     defaultValues: {
       name: "",
@@ -7463,7 +7475,7 @@ function CommunicationRouteProviderConfigFields({
 }
 
 function moveField(
-  fieldArray: ReturnType<typeof useFieldArray<z.infer<typeof workflowSchema>, "recipe_ingredients">>,
+  fieldArray: ReturnType<typeof useFieldArray<WorkflowFormInput, "recipe_ingredients">>,
   index: number,
   direction: number,
 ) {
@@ -7480,7 +7492,7 @@ function OperationField({
   index,
 }: {
   action: IngredientRecord | undefined;
-  form: ReturnType<typeof useForm<z.infer<typeof workflowSchema>>>;
+  form: WorkflowForm;
   index: number;
 }) {
   const operations = getAllowedOperations(action);
@@ -7506,7 +7518,7 @@ function ServicePayloadFields({
   index,
 }: {
   action: IngredientRecord | undefined;
-  form: ReturnType<typeof useForm<z.infer<typeof workflowSchema>>>;
+  form: WorkflowForm;
   index: number;
 }) {
   const operation = form.watch(`recipe_ingredients.${index}.operation` as const);
@@ -7591,9 +7603,9 @@ function moveCommunicationRoute(
 }
 
 function resetWorkflowForm(
-  form: ReturnType<typeof useForm<z.infer<typeof workflowSchema>>>,
-  steps: ReturnType<typeof useFieldArray<z.infer<typeof workflowSchema>, "recipe_ingredients">>,
-  communicationRoutes: ReturnType<typeof useFieldArray<z.infer<typeof workflowSchema>, "communications_routes">>,
+  form: WorkflowForm,
+  steps: ReturnType<typeof useFieldArray<WorkflowFormInput, "recipe_ingredients">>,
+  communicationRoutes: ReturnType<typeof useFieldArray<WorkflowFormInput, "communications_routes">>,
   globalCommunicationsConfigured: boolean,
 ) {
   form.reset({
@@ -7625,7 +7637,7 @@ function resetWorkflowForm(
 
 
 function describeWorkflowStep(
-  step: z.infer<typeof workflowStepSchema> | undefined,
+  step: z.input<typeof workflowStepSchema> | undefined,
   actions: IngredientRecord[],
 ): string {
   if (!step) {
