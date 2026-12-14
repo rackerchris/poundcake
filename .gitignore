@@ -118,6 +118,7 @@ alembic/**/__pycache__/
 helm/poundcake/charts/*.tgz
 # NOTE: Chart.lock should be committed to pin versions
 
-# Local agent handoff/context file (must stay local, do not commit)
+# Local agent handoff files. Keep the shared root instructions trackable.
 AGENTS.md
 agents.md
+!/AGENTS.md
