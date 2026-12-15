@@ -699,7 +699,9 @@ class DirectRecipeRun(Base):
         UniqueConstraint("principal_id", "idempotency_key", name="ux_direct_run_principal_key"),
     )
 
-    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
+    )
     # Keep both identifiers after the recipe or submitting principal has been removed.
     recipe_id: Mapped[int] = mapped_column(Integer, nullable=False)
     principal_id: Mapped[int] = mapped_column(Integer, nullable=False)

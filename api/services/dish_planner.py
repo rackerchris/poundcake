@@ -34,7 +34,6 @@ from api.services.order_types import is_direct_recipe_order
 from api.types import JSONObject, SCHEDULED_TASK_ORDER_TYPE
 
 
-
 @dataclass(slots=True, frozen=True)
 class DishPlan:
     recipe: Recipe
@@ -189,7 +188,11 @@ def _hydrate_value(
     offset = 0
     for start, end, expression in template_references(value, allow_run_inputs=allow_run_inputs):
         direct_input = allow_run_inputs and uses_run_input(expression)
-        resolved = resolve_run_input(expression, run_inputs) if direct_input else _lookup_path(context, expression)
+        resolved = (
+            resolve_run_input(expression, run_inputs)
+            if direct_input
+            else _lookup_path(context, expression)
+        )
         if offset == 0 and not value[:start].strip() and not value[end:].strip():
             return value if resolved is None and not direct_input else resolved
         pieces.extend((value[offset:start], "" if resolved is None else str(resolved)))
@@ -240,7 +243,10 @@ def _schema_allows_key(payload_schema: JSONObject | None, key: str) -> bool:
 
 
 def build_step_payload(
-    ri: RecipeIngredient, *, order: Order | None = None, run_inputs: JSONObject | None = None,
+    ri: RecipeIngredient,
+    *,
+    order: Order | None = None,
+    run_inputs: JSONObject | None = None,
     input_schema: JSONObject | None = None,
 ) -> JSONObject | None:
     base = dict((ri.ingredient.service_payload_template if ri.ingredient else None) or {})
@@ -439,7 +445,9 @@ def seed_dish_ingredients_for_phase(
             continue
 
         service_payload = build_step_payload(
-            ri, order=order, run_inputs=run_inputs if not inherited_policy_step else None,
+            ri,
+            order=order,
+            run_inputs=run_inputs if not inherited_policy_step else None,
             input_schema=input_schema if not inherited_policy_step else None,
         )
         if ri.ingredient is not None:

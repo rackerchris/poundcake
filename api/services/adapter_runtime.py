@@ -105,7 +105,9 @@ async def get_bakery_ticket_context(
                 select(DishIngredient)
                 .join(Dish, Dish.id == DishIngredient.dish_id)
                 .outerjoin(Order, Order.id == Dish.order_id)
-                .where(DishIngredient.req_id.in_(ingredient_req_ids), exclude_direct_recipe_orders())
+                .where(
+                    DishIngredient.req_id.in_(ingredient_req_ids), exclude_direct_recipe_orders()
+                )
                 .order_by(DishIngredient.updated_at.desc())
             )
             ingredients = (await db.execute(ingredient_query.limit(limit))).scalars().all()

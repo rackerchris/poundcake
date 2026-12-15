@@ -18,7 +18,9 @@ async def main() -> None:
     """Create all SQLAlchemy-managed tables using the configured DB identity."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text("ALTER TABLE recipes ADD COLUMN IF NOT EXISTS direct_execution JSON NULL"))
+        await conn.execute(
+            text("ALTER TABLE recipes ADD COLUMN IF NOT EXISTS direct_execution JSON NULL")
+        )
         for service_type, view_name in INTERNAL_SERVICE_IDENTITY_VIEW_BY_SERVICE.items():
             await conn.execute(
                 text(f"""

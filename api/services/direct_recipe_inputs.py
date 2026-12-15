@@ -15,14 +15,25 @@ from referencing.exceptions import Unresolvable
 from api.plugins.contract import ServicePluginContractError, validate_payload_schema
 
 _TEMPLATE_RE = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
-_RUN_INPUT_RE = re.compile(r"run\.inputs\.([^\s.|{}]+(?:\.[^\s.|{}]+)*)(?:\s*\|\s*default\s+(.+))?", re.S)
+_RUN_INPUT_RE = re.compile(
+    r"run\.inputs\.([^\s.|{}]+(?:\.[^\s.|{}]+)*)(?:\s*\|\s*default\s+(.+))?", re.S
+)
 _DEFAULT_START_RE = re.compile(r"\{\{\s*run\.inputs\.[^\s|{}]+\s*\|\s*default\s+")
 _TEMPLATE_END_RE = re.compile(r"\s*\}\}")
 _JSON_DECODER = json.JSONDecoder()
 _SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 _SCHEMA_FIELDS = (
-    "additionalProperties", "contains", "contentSchema", "else", "if", "items",
-    "not", "propertyNames", "then", "unevaluatedItems", "unevaluatedProperties",
+    "additionalProperties",
+    "contains",
+    "contentSchema",
+    "else",
+    "if",
+    "items",
+    "not",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
 )
 _SCHEMA_MAPS = ("$defs", "properties", "patternProperties", "dependentSchemas")
 _SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
@@ -50,7 +61,9 @@ def _local_reference(schema: dict, reference: str) -> Any:
 def validate_input_schema(schema: dict) -> None:
     validate_payload_schema(schema)
     if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
-        raise ServicePluginContractError("input_schema must be an object with additionalProperties false")
+        raise ServicePluginContractError(
+            "input_schema must be an object with additionalProperties false"
+        )
     if "patternProperties" in schema:
         raise ServicePluginContractError("Declare top-level input names in properties")
 
@@ -65,7 +78,9 @@ def validate_input_schema(schema: dict) -> None:
         if value.keys() & {"$id", "$dynamicRef", "$recursiveRef"} or (
             "$schema" in value and (not root or value["$schema"] != _SCHEMA_DIALECT)
         ):
-            raise ServicePluginContractError("Input schemas use Draft 2020-12 and local JSON pointers")
+            raise ServicePluginContractError(
+                "Input schemas use Draft 2020-12 and local JSON pointers"
+            )
         if "$ref" in value:
             references.append(value["$ref"])
         try:
@@ -103,7 +118,9 @@ def uses_run_input(expression: str) -> bool:
     return expression == "run.inputs" or expression.startswith("run.inputs.")
 
 
-def template_references(value: str, *, allow_run_inputs: bool = True) -> Iterator[tuple[int, int, str]]:
+def template_references(
+    value: str, *, allow_run_inputs: bool = True
+) -> Iterator[tuple[int, int, str]]:
     """Yield template spans without mistaking JSON in a direct default for delimiters."""
     if not allow_run_inputs:
         for match in _TEMPLATE_RE.finditer(value):
@@ -116,18 +133,20 @@ def template_references(value: str, *, allow_run_inputs: bool = True) -> Iterato
             try:
                 _, json_end = _JSON_DECODER.raw_decode(value, default.end())
             except ValueError as exc:
-                raise ServicePluginContractError("A run.inputs default must be a JSON value") from exc
+                raise ServicePluginContractError(
+                    "A run.inputs default must be a JSON value"
+                ) from exc
             end = _TEMPLATE_END_RE.match(value, json_end)
             if end is None:
                 raise ServicePluginContractError("Invalid run.inputs reference")
             offset = end.end()
-            yield start, offset, value[start + 2:json_end].strip()
+            yield start, offset, value[start + 2 : json_end].strip()
             continue
         match = _TEMPLATE_RE.match(value, start)
         if match:
             offset = match.end()
             yield start, offset, match.group(1).strip()
-        elif uses_run_input(value[start + 2:]):
+        elif uses_run_input(value[start + 2 :]):
             raise ServicePluginContractError("Invalid run.inputs reference")
         else:
             offset = start + 2
@@ -162,8 +181,12 @@ def resolve_run_input(expression: str, inputs: dict | None) -> Any:
 def resolve_input_template_defaults(value: Any, schema: dict | None) -> tuple[Any, bool]:
     """Validate direct input references and resolve their defaults for recipe authoring."""
     if isinstance(value, dict):
-        resolved = {key: resolve_input_template_defaults(item, schema) for key, item in value.items()}
-        return {key: item for key, (item, _) in resolved.items()}, any(found for _, found in resolved.values())
+        resolved = {
+            key: resolve_input_template_defaults(item, schema) for key, item in value.items()
+        }
+        return {key: item for key, (item, _) in resolved.items()}, any(
+            found for _, found in resolved.values()
+        )
     if isinstance(value, list):
         resolved_list = [resolve_input_template_defaults(item, schema) for item in value]
         return [item for item, _ in resolved_list], any(found for _, found in resolved_list)
@@ -181,7 +204,9 @@ def resolve_input_template_defaults(value: Any, schema: dict | None) -> tuple[An
                 node = _local_reference(schema or {}, node["$ref"])
             node = node.get("properties", {}).get(name) if isinstance(node, dict) else None
             if node is None:
-                raise ServicePluginContractError("Recipe payload references an undeclared run input")
+                raise ServicePluginContractError(
+                    "Recipe payload references an undeclared run input"
+                )
         if fallback is MISSING:
             raise ServicePluginContractError("A run.inputs reference requires a JSON default")
         if offset == 0 and not value[:start].strip() and not value[end:].strip():

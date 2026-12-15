@@ -464,7 +464,12 @@ def _serialize_admin_dish_ingredient_history(
     """Return full runtime evidence for admins with secret-like nested keys redacted."""
     payload = DishIngredientResponse.model_validate(record).model_dump(mode="python")
     if direct_run:
-        for key in ("service_payload", "service_exec_actual_outcome", "service_exec_error", "service_exec_id"):
+        for key in (
+            "service_payload",
+            "service_exec_actual_outcome",
+            "service_exec_error",
+            "service_exec_id",
+        ):
             payload[key] = None
     payload["service_exec_error"] = _sanitize_status_string(
         str(payload.get("service_exec_error") or "")
@@ -571,7 +576,9 @@ async def _dish_ingredient_history_for_dish(
     *,
     dish_id: int,
 ) -> list[DishIngredientResponse]:
-    result = await db.execute(select(Dish).options(joinedload(Dish.order)).where(Dish.id == dish_id))
+    result = await db.execute(
+        select(Dish).options(joinedload(Dish.order)).where(Dish.id == dish_id)
+    )
     dish = result.scalars().first()
     if not dish:
         raise HTTPException(status_code=404, detail="Dish not found")
@@ -756,7 +763,7 @@ async def list_dish_ingredient_status(
             joinedload(Dish.order),
             joinedload(Dish.recipe)
             .joinedload(Recipe.recipe_ingredients)
-            .joinedload(RecipeIngredient.ingredient)
+            .joinedload(RecipeIngredient.ingredient),
         )
         .where(Dish.id == dish_id)
     )
@@ -813,7 +820,7 @@ async def list_dish_ingredients(
             joinedload(Dish.order),
             joinedload(Dish.recipe)
             .joinedload(Recipe.recipe_ingredients)
-            .joinedload(RecipeIngredient.ingredient)
+            .joinedload(RecipeIngredient.ingredient),
         )
         .where(Dish.id == dish_id)
     )

@@ -15,7 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.core.time import utc_now_db
 from api.core.logging import get_logger
-from api.models.models import DirectRecipeRun, Order, Recipe, RecipeIngredient, ScheduledTask, ServicePlugin
+from api.models.models import (
+    DirectRecipeRun,
+    Order,
+    Recipe,
+    RecipeIngredient,
+    ScheduledTask,
+    ServicePlugin,
+)
 from api.plugins.contract import ServicePluginContractError
 from api.schemas.schemas import DirectRecipeRunReceipt, DirectRecipeRunStatus, OrderCreate
 from api.services.direct_recipe_inputs import validate_run_inputs
@@ -82,7 +89,9 @@ async def submit_direct_recipe_run(
     inputs: JSONObject,
 ) -> DirectRecipeRunReceipt:
     try:
-        canonical = json.dumps([recipe_id, inputs], sort_keys=True, separators=(",", ":"), allow_nan=False)
+        canonical = json.dumps(
+            [recipe_id, inputs], sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
     except (ValueError, RecursionError):
         raise HTTPException(status_code=422, detail="Invalid JSON inputs") from None
     digest = sha256(canonical.encode()).hexdigest()
@@ -117,13 +126,17 @@ async def submit_direct_recipe_run(
             raise HTTPException(status_code=404, detail="Recipe not found")
         input_schema = direct_recipe_input_schema(recipe)
         if input_schema is None:
-            raise HTTPException(status_code=409, detail="Recipe is unavailable for direct execution")
+            raise HTTPException(
+                status_code=409, detail="Recipe is unavailable for direct execution"
+            )
         eligible = await db.scalar(
-            select(RecipeIngredient.id).where(
+            select(RecipeIngredient.id)
+            .where(
                 RecipeIngredient.recipe_id == recipe_id,
                 RecipeIngredient.run_phase.in_(("firing", "both")),
                 RecipeIngredient.run_condition == "always",
-            ).limit(1)
+            )
+            .limit(1)
         )
         if eligible is None:
             raise HTTPException(status_code=409, detail="Recipe has no direct execution steps")

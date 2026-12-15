@@ -83,7 +83,12 @@ MANUAL_ORDER_TYPE: OrderType = "manual"
 DIRECT_RECIPE_ORDER_TYPE: OrderType = "direct_recipe"
 
 ALL_ORDER_TYPES: frozenset[OrderType] = frozenset(
-    {WEBHOOK_ALERT_ORDER_TYPE, SCHEDULED_TASK_ORDER_TYPE, MANUAL_ORDER_TYPE, DIRECT_RECIPE_ORDER_TYPE}
+    {
+        WEBHOOK_ALERT_ORDER_TYPE,
+        SCHEDULED_TASK_ORDER_TYPE,
+        MANUAL_ORDER_TYPE,
+        DIRECT_RECIPE_ORDER_TYPE,
+    }
 )
 OPERATOR_ORDER_TYPES: frozenset[OrderType] = frozenset({WEBHOOK_ALERT_ORDER_TYPE})
 SYSTEM_ORDER_TYPES: frozenset[OrderType] = frozenset(

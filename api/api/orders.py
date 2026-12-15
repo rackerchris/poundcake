@@ -213,14 +213,16 @@ def _serialize_order_status(order: Order) -> OrderStatusResponse:
 def _serialize_timeline_order(order: Order) -> IncidentTimelineOrderResponse:
     payload = _serialize_order_status(order).model_dump(mode="json")
     if is_direct_recipe_order(order.raw_data):
-        return IncidentTimelineOrderResponse.model_validate({
-            **payload,
-            "labels": {},
-            "annotations": {},
-            "raw_data": {"order_type": DIRECT_RECIPE_ORDER_TYPE},
-            "fingerprint": "",
-            "fingerprint_when_active": None,
-        })
+        return IncidentTimelineOrderResponse.model_validate(
+            {
+                **payload,
+                "labels": {},
+                "annotations": {},
+                "raw_data": {"order_type": DIRECT_RECIPE_ORDER_TYPE},
+                "fingerprint": "",
+                "fingerprint_when_active": None,
+            }
+        )
     payload["labels"] = order.labels if isinstance(order.labels, dict) else {}
     payload["annotations"] = order.annotations if isinstance(order.annotations, dict) else {}
     payload["raw_data"] = order.raw_data if isinstance(order.raw_data, dict) else {}
@@ -734,11 +736,14 @@ async def _dispatch_direct_recipe(db: AsyncSession, order: Order) -> OrderDispat
     try:
         validate_run_inputs(run.inputs, input_schema)
         eligible = [
-            step for step in recipe.recipe_ingredients
+            step
+            for step in recipe.recipe_ingredients
             if is_phase_eligible(step.run_phase, "firing")
             and is_run_condition_eligible(step, phase="firing", order=order)
         ]
-        if not eligible or any(step.ingredient is None or not step.ingredient.is_active for step in eligible):
+        if not eligible or any(
+            step.ingredient is None or not step.ingredient.is_active for step in eligible
+        ):
             return fail("invalid_plan")
         dish = Dish(
             req_id=order.req_id,
@@ -752,7 +757,11 @@ async def _dispatch_direct_recipe(db: AsyncSession, order: Order) -> OrderDispat
             db.add(dish)
             await db.flush()
             rows = seed_dish_ingredients_for_phase(
-                dish_id=dish.id, recipe=recipe, phase="firing", order=order, run_inputs=run.inputs,
+                dish_id=dish.id,
+                recipe=recipe,
+                phase="firing",
+                order=order,
+                run_inputs=run.inputs,
             )
             if not rows:
                 raise ServicePluginContractError("Direct recipe has no eligible steps")
@@ -762,8 +771,12 @@ async def _dispatch_direct_recipe(db: AsyncSession, order: Order) -> OrderDispat
     order.processing_status = "processing"
     order.updated_at = utc_now_db()
     return OrderDispatchResponse(
-        status="dispatched", order_id=order.id, dish_id=dish.id, run_phase="firing",
-        recipe_id=recipe.id, recipe_name=recipe.name,
+        status="dispatched",
+        order_id=order.id,
+        dish_id=dish.id,
+        run_phase="firing",
+        recipe_id=recipe.id,
+        recipe_name=recipe.name,
     )
 
 

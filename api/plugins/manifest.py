@@ -108,7 +108,9 @@ def validate_service_plugin(plugin: ServicePlugin, *, directory_name: str) -> Se
         raise ServicePluginManifestError(
             f"service_type={service_type!r} must match plugin directory {directory_name!r}"
         )
-    if service_type in INTERNAL_SERVICE_TYPES or service_type.startswith(DIRECT_AUTOMATION_SERVICE_PREFIX):
+    if service_type in INTERNAL_SERVICE_TYPES or service_type.startswith(
+        DIRECT_AUTOMATION_SERVICE_PREFIX
+    ):
         raise ServicePluginManifestError(
             f"service_type={service_type!r} is reserved for an internal PoundCake service"
         )

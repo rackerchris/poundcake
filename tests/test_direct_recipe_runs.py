@@ -37,7 +37,6 @@ from api.services.service_identity import internal_hmac_credential_for_key
 from api.services.workflow_repo_sync import direct_recipe_input_schema
 from shared.internal_hmac import build_internal_hmac_headers
 
-
 INPUT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -58,7 +57,7 @@ def test_direct_inputs_are_declared_and_keep_json_types() -> None:
         ingredient=Ingredient(),
         service_payload={
             "confirm": "{{ run.inputs.confirm | default true }}",
-            "target": "{{ run.inputs.target | default \"default-target\" }}",
+            "target": '{{ run.inputs.target | default "default-target" }}',
             "options": '{{ run.inputs.options | default {"marker": "}}"} }}',
         },
     )
@@ -78,7 +77,8 @@ def test_direct_inputs_are_declared_and_keep_json_types() -> None:
     with pytest.raises(ServicePluginContractError, match="requires a JSON default"):
         resolve_input_template_defaults({"value": "{{ run.inputs.target }}"}, INPUT_SCHEMA)
     assert resolve_input_template_defaults("{{ run.inputs_other }}", None) == (
-        "{{ run.inputs_other }}", False
+        "{{ run.inputs_other }}",
+        False,
     )
     with pytest.raises(ServicePluginContractError, match="local JSON pointers"):
         validate_input_schema(
@@ -86,23 +86,29 @@ def test_direct_inputs_are_declared_and_keep_json_types() -> None:
         )
     with pytest.raises(ServicePluginContractError, match="unavailable"):
         build_step_payload(
-            RecipeIngredient(ingredient=Ingredient(), service_payload={"v": "{{ run.inputs.target }}"}),
+            RecipeIngredient(
+                ingredient=Ingredient(), service_payload={"v": "{{ run.inputs.target }}"}
+            ),
             run_inputs={},
         )
-    validate_input_schema({
-        **INPUT_SCHEMA,
-        "$defs": {"target": {"type": "string"}},
-        "properties": {
-            "target": {"$ref": "#/$defs/target"},
-            "options": {"type": "object", "default": {"$ref": "literal payload field"}},
-        },
-    })
-    with pytest.raises(ServicePluginContractError, match="declared schema"):
-        validate_input_schema({
+    validate_input_schema(
+        {
             **INPUT_SCHEMA,
-            "default": {"type": "number"},
-            "properties": {"target": {"$ref": "#/default"}},
-        })
+            "$defs": {"target": {"type": "string"}},
+            "properties": {
+                "target": {"$ref": "#/$defs/target"},
+                "options": {"type": "object", "default": {"$ref": "literal payload field"}},
+            },
+        }
+    )
+    with pytest.raises(ServicePluginContractError, match="declared schema"):
+        validate_input_schema(
+            {
+                **INPUT_SCHEMA,
+                "default": {"type": "number"},
+                "properties": {"target": {"$ref": "#/default"}},
+            }
+        )
 
 
 def test_direct_recipe_authoring_validates_static_fields_and_defaults() -> None:
@@ -115,36 +121,54 @@ def test_direct_recipe_authoring_validates_static_fields_and_defaults() -> None:
     spec = {
         "ingredient_id": 1,
         "service_payload_from_order": True,
-        "service_payload": {"v": '{{ run.inputs.target | default "fallback" }}', "fixed": "invalid"},
+        "service_payload": {
+            "v": '{{ run.inputs.target | default "fallback" }}',
+            "fixed": "invalid",
+        },
     }
     with pytest.raises(HTTPException, match="service_payload.*fixed"):
-        recipes._validate_service_payloads({1: ingredient}, step_specs=[spec], input_schema=INPUT_SCHEMA)
+        recipes._validate_service_payloads(
+            {1: ingredient}, step_specs=[spec], input_schema=INPUT_SCHEMA
+        )
     spec["service_payload"] = {"v": "{{ run.inputs.target | default false }}", "fixed": True}
     with pytest.raises(HTTPException, match="service_payload.*v"):
-        recipes._validate_service_payloads({1: ingredient}, step_specs=[spec], input_schema=INPUT_SCHEMA)
+        recipes._validate_service_payloads(
+            {1: ingredient}, step_specs=[spec], input_schema=INPUT_SCHEMA
+        )
 
 
 def test_direct_recipe_authoring_rejects_input_to_managed_communication() -> None:
-    recipe = Recipe(name="User recipe", direct_execution={"enabled": True, "input_schema": INPUT_SCHEMA})
+    recipe = Recipe(
+        name="User recipe", direct_execution={"enabled": True, "input_schema": INPUT_SCHEMA}
+    )
     with pytest.raises(HTTPException, match="Managed communications"):
         recipes._validate_direct_execution(
             recipe,
             visible_specs=[],
-            comm_specs=[{
-                "run_phase": "firing",
-                "run_condition": "always",
-                "service_payload": {
-                    "context": {"provider_config": {"route": '{{ run.inputs.target | default "fixed" }}'}},
-                },
-            }],
+            comm_specs=[
+                {
+                    "run_phase": "firing",
+                    "run_condition": "always",
+                    "service_payload": {
+                        "context": {
+                            "provider_config": {
+                                "route": '{{ run.inputs.target | default "fixed" }}'
+                            }
+                        },
+                    },
+                }
+            ],
         )
 
 
-@pytest.mark.parametrize("description", [
-    "[managed-by:managed-by:poundcake-genestack-monitoring] Imported recipe",
-    "[managed-comms:global] Global communications",
-    "[managed-comms:fallback] Fallback communications",
-])
+@pytest.mark.parametrize(
+    "description",
+    [
+        "[managed-by:managed-by:poundcake-genestack-monitoring] Imported recipe",
+        "[managed-comms:global] Global communications",
+        "[managed-comms:fallback] Fallback communications",
+    ],
+)
 def test_platform_owned_recipes_cannot_opt_in_by_description(description: str) -> None:
     recipe = Recipe(
         name="Imported workflow",
@@ -225,7 +249,9 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             direct_execution={"enabled": True, "input_schema": INPUT_SCHEMA},
         )
         ingredient = Ingredient(
-            service_type="dummy", service_exec="sleep", task_key_template=f"direct-{suffix}",
+            service_type="dummy",
+            service_exec="sleep",
+            task_key_template=f"direct-{suffix}",
             default_expected_secs=1,
             payload_schema={
                 "type": "object",
@@ -236,18 +262,25 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
         session.add_all([recipe, ingredient])
         await session.flush()
         recipe_id = recipe.id
-        session.add_all([
-            RecipeIngredient(
-                recipe_id=recipe_id, ingredient_id=ingredient.id, run_phase="firing",
-                service_payload={
-                    "target": '{{ run.inputs.target | default "default-target" }}',
-                    "confirm": "{{ run.inputs.confirm | default true }}",
-                },
-            ),
-            RecipeIngredient(
-                recipe_id=recipe_id, ingredient_id=ingredient.id, run_phase="resolving", step_order=2,
-            ),
-        ])
+        session.add_all(
+            [
+                RecipeIngredient(
+                    recipe_id=recipe_id,
+                    ingredient_id=ingredient.id,
+                    run_phase="firing",
+                    service_payload={
+                        "target": '{{ run.inputs.target | default "default-target" }}',
+                        "confirm": "{{ run.inputs.confirm | default true }}",
+                    },
+                ),
+                RecipeIngredient(
+                    recipe_id=recipe_id,
+                    ingredient_id=ingredient.id,
+                    run_phase="resolving",
+                    step_order=2,
+                ),
+            ]
+        )
         owner = await direct_recipe_client_credential(session, OWNER)
         other = await direct_recipe_client_credential(session, OTHER)
         key_id = _internal_hmac_key_id("prep-chef")
@@ -268,11 +301,16 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
     key = f"idempotency-{suffix}"
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+
         async def signed(method, route, credentials, payload=None, *, key=None, nonce=None):
             content = b"" if payload is None else json.dumps(payload).encode()
             headers = build_internal_hmac_headers(
-                key_id=credentials["hmac_key_id"], secret=credentials["hmac_secret"],
-                method=method, url_or_path=route, body=content, nonce=nonce,
+                key_id=credentials["hmac_key_id"],
+                secret=credentials["hmac_secret"],
+                method=method,
+                url_or_path=route,
+                body=content,
+                nonce=nonce,
                 idempotency_key=key,
             )
             if payload is not None:
@@ -280,12 +318,18 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             return await client.request(method, route, content=content, headers=headers)
 
         assert (await client.post(path, headers={"Accept": "text/html"})).status_code == 401
-        assert (await signed("POST", path, dishwasher_credentials, body, key=key)).status_code == 403
+        assert (
+            await signed("POST", path, dishwasher_credentials, body, key=key)
+        ).status_code == 403
         assert (await signed("POST", path, other, body, key=key)).status_code == 403
         content = json.dumps(body).encode()
         signed_headers = build_internal_hmac_headers(
-            key_id=owner["hmac_key_id"], secret=owner["hmac_secret"],
-            method="POST", url_or_path=path, body=content, idempotency_key=key,
+            key_id=owner["hmac_key_id"],
+            secret=owner["hmac_secret"],
+            method="POST",
+            url_or_path=path,
+            body=content,
+            idempotency_key=key,
         )
         signed_headers["Content-Type"] = "application/json"
         for headers in (
@@ -303,9 +347,9 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             "starts_at": datetime.now(timezone.utc).isoformat(),
             "raw_data": {"order_type": "direct_recipe"},
         }
-        assert (await signed(
-            "POST", "/api/v1/orders", dishwasher_credentials, generic_order
-        )).status_code == 400
+        assert (
+            await signed("POST", "/api/v1/orders", dishwasher_credentials, generic_order)
+        ).status_code == 400
         generic_order["raw_data"]["order_type"] = "manual"
         legacy = await signed("POST", "/api/v1/orders", dishwasher_credentials, generic_order)
         assert legacy.status_code == 201, legacy.text
@@ -336,7 +380,9 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
         assert (await signed("GET", f"/api/v1/orders/{order_id}", owner)).status_code == 403
         different = {"inputs": {**body["inputs"], "confirm": True}}
         assert (await signed("POST", path, owner, different, key=key)).status_code == 409
-        assert (await signed("POST", wrong_url.rsplit("/", 1)[0], owner, body, key=key)).status_code == 409
+        assert (
+            await signed("POST", wrong_url.rsplit("/", 1)[0], owner, body, key=key)
+        ).status_code == 409
         nonce = uuid4().hex
         assert (await signed("POST", path, owner, body, key=key, nonce=nonce)).status_code == 202
         assert (await signed("POST", path, owner, body, key=key, nonce=nonce)).status_code == 401
@@ -363,17 +409,25 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
         async with sessions.begin() as session:
             dish = await session.get(Dish, dish_id)
             assert dish.run_phase == "firing"
-            rows = (await session.scalars(select(DishIngredient).where(DishIngredient.dish_id == dish_id))).all()
+            rows = (
+                await session.scalars(
+                    select(DishIngredient).where(DishIngredient.dish_id == dish_id)
+                )
+            ).all()
             assert len(rows) == 1
             assert rows[0].service_payload == {"target": private_value, "confirm": False}
             rows[0].service_exec_status = "canceled"
             rows[0].service_exec_actual_outcome = {
-                "status": private_value, "message": private_value, "result_summary": {"target": private_value},
+                "status": private_value,
+                "message": private_value,
+                "result_summary": {"target": private_value},
             }
             rows[0].service_exec_error = private_value
             rows[0].service_exec_id = private_value
             rows[0].service_type = "bakery"
-            rows[0].service_exec_actual_outcome["context_updates"] = {"bakery_comms_id": private_value}
+            rows[0].service_exec_actual_outcome["context_updates"] = {
+                "bakery_comms_id": private_value
+            }
             direct = await session.get(Order, order_id)
             manual = await session.get(Order, legacy_id)
             manual.fingerprint = direct.fingerprint
@@ -384,7 +438,10 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             assert await _prior_bakery_ticket_id(db=session, order_id=legacy_id) is None
         monkeypatch.setattr(adapter_runtime, "app_database_session", lambda *_: sessions())
         context = await adapter_runtime.get_bakery_ticket_context(
-            order_id=order_id, req_id=direct_req_id, bakery_ticket_id=None, limit=10,
+            order_id=order_id,
+            req_id=direct_req_id,
+            bakery_ticket_id=None,
+            limit=10,
         )
         assert context["orders"] == context["ingredients"] == context["dishes"] == []
         status = await signed("GET", run_url, owner)
@@ -411,9 +468,9 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             report = await client.get(f"/api/v1{path_suffix}")
             assert report.status_code == 200, report.text
             assert len(report.json()) == 1 and private_value not in report.text
-        assert (await client.put(
-            f"/api/v1/orders/{order_id}", json={"alert_status": "resolved"}
-        )).status_code == 403
+        assert (
+            await client.put(f"/api/v1/orders/{order_id}", json={"alert_status": "resolved"})
+        ).status_code == 403
         async with sessions() as session:
             with pytest.raises(HTTPException) as rejected:
                 await orders.update_order(
@@ -429,7 +486,9 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
                 await orders.update_order(
                     request=SimpleNamespace(state=SimpleNamespace(req_id="test")),
                     order_id=legacy_id,
-                    payload=OrderUpdate.model_validate({"raw_data": {"order_type": "direct_recipe"}}),
+                    payload=OrderUpdate.model_validate(
+                        {"raw_data": {"order_type": "direct_recipe"}}
+                    ),
                     db=session,
                     _context=None,
                 )
@@ -448,7 +507,14 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
         assert failed.json()["state"] == "errored"
         assert failed.json()["error_code"] == "recipe_unavailable"
         async with sessions.begin() as session:
-            assert await session.scalar(select(func.count()).select_from(Dish).where(Dish.order_id == failed_id)) == 0
-            plugin = await session.scalar(select(ServicePlugin).where(ServicePlugin.service_type == OWNER))
+            assert (
+                await session.scalar(
+                    select(func.count()).select_from(Dish).where(Dish.order_id == failed_id)
+                )
+                == 0
+            )
+            plugin = await session.scalar(
+                select(ServicePlugin).where(ServicePlugin.service_type == OWNER)
+            )
             plugin.enabled = False
         assert (await signed("GET", run_url, owner)).status_code == 401

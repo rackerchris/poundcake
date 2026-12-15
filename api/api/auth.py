@@ -377,7 +377,9 @@ async def _internal_hmac_context(
         if not nonce or len(nonce) > 256:
             return None
     idempotency_key = None
-    if normalized_method == "POST" and is_direct_recipe_run_path(request.url.path, normalized_method):
+    if normalized_method == "POST" and is_direct_recipe_run_path(
+        request.url.path, normalized_method
+    ):
         keys = request.headers.getlist(INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER)
         if len(keys) > 1:
             return None

@@ -8,7 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.api.auth import require_service
 from api.core.config import get_settings
 from api.core.database import get_db
-from api.schemas.schemas import DirectRecipeRunReceipt, DirectRecipeRunRequest, DirectRecipeRunStatus
+from api.schemas.schemas import (
+    DirectRecipeRunReceipt,
+    DirectRecipeRunRequest,
+    DirectRecipeRunStatus,
+)
 from api.services.auth_service import AuthContext
 from api.services.order_intake import read_direct_recipe_run, submit_direct_recipe_run
 

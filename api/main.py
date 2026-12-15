@@ -168,7 +168,11 @@ async def validation_exception_handler(
     if is_direct_recipe_run_path(request.url.path, request.method):
         return JSONResponse(
             status_code=422,
-            content={"error": "validation_error", "detail": "Invalid recipe run request", "req_id": req_id},
+            content={
+                "error": "validation_error",
+                "detail": "Invalid recipe run request",
+                "req_id": req_id,
+            },
         )
     logger.warning(
         "Request validation failed", extra={"req_id": req_id, "errors": exc.errors()}, exc_info=True

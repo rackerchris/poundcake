@@ -438,7 +438,11 @@ async def get_observability_overview(
     top_errors_result = await db.execute(
         select(Dish.error_message, func.count(Dish.id))
         .outerjoin(Order, Order.id == Dish.order_id)
-        .where(Dish.error_message.is_not(None), Dish.error_message != "", exclude_direct_recipe_orders())
+        .where(
+            Dish.error_message.is_not(None),
+            Dish.error_message != "",
+            exclude_direct_recipe_orders(),
+        )
         .group_by(Dish.error_message)
         .order_by(func.count(Dish.id).desc())
         .limit(5)

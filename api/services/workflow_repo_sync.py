@@ -158,7 +158,11 @@ def _recipe_to_document(recipe: Recipe) -> RepoWorkflowDocument:
         description=recipe.description,
         enabled=recipe.enabled,
         clear_timeout_sec=recipe.clear_timeout_sec,
-        **({"direct_execution": recipe.direct_execution} if getattr(recipe, "direct_execution", None) is not None else {}),
+        **(
+            {"direct_execution": recipe.direct_execution}
+            if getattr(recipe, "direct_execution", None) is not None
+            else {}
+        ),
         communications=communications,
         recipe_ingredients=steps,
     )
@@ -213,7 +217,11 @@ def _document_to_create_payload(
         description=document.description,
         enabled=document.enabled,
         clear_timeout_sec=document.clear_timeout_sec,
-        **({"direct_execution": document.direct_execution} if "direct_execution" in document.model_fields_set else {}),
+        **(
+            {"direct_execution": document.direct_execution}
+            if "direct_execution" in document.model_fields_set
+            else {}
+        ),
         recipe_ingredients=steps,
         communications=communications,
     )

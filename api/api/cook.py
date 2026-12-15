@@ -766,7 +766,9 @@ async def _finalize_order_for_dish(
         order.processing_status = terminal_status
         order.is_active = False
         order.ends_at = order.updated_at = now
-        record_order_lifetime(order.alert_group_name, terminal_status, runtime_seconds(order.created_at, now))
+        record_order_lifetime(
+            order.alert_group_name, terminal_status, runtime_seconds(order.created_at, now)
+        )
         return False
 
     current_phase = (dish.run_phase or "").lower()

@@ -194,7 +194,9 @@ def _resolved_service_exec_parameters(
 
 
 def _validate_service_payloads(
-    ingredients_by_id: dict[int, Ingredient], *, step_specs: list[JSONObject],
+    ingredients_by_id: dict[int, Ingredient],
+    *,
+    step_specs: list[JSONObject],
     input_schema: dict | None = None,
 ) -> None:
     for spec in step_specs:
@@ -242,17 +244,23 @@ def _validate_direct_execution(
             validate_input_schema(schema)
         if config and config["enabled"]:
             if was_platform_managed or is_platform_managed_recipe(recipe):
-                raise ServicePluginContractError("Platform-managed recipes cannot opt in to direct execution")
+                raise ServicePluginContractError(
+                    "Platform-managed recipes cannot opt in to direct execution"
+                )
             if not any(
                 step.get("run_phase") in {"firing", "both"}
                 and step.get("run_condition") == "always"
                 for step in [*visible_specs, *comm_specs]
             ):
-                raise ServicePluginContractError("Direct execution requires an eligible firing step")
+                raise ServicePluginContractError(
+                    "Direct execution requires an eligible firing step"
+                )
         for spec in comm_specs:
             _, uses_inputs = resolve_input_template_defaults(spec.get("service_payload"), schema)
             if uses_inputs:
-                raise ServicePluginContractError("Managed communications cannot reference run inputs")
+                raise ServicePluginContractError(
+                    "Managed communications cannot reference run inputs"
+                )
     except ServicePluginContractError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     return schema
@@ -474,7 +482,9 @@ async def create_recipe(
             description=recipe.description,
             enabled=recipe.enabled,
             clear_timeout_sec=recipe.clear_timeout_sec,
-            direct_execution=recipe.direct_execution.model_dump() if recipe.direct_execution else None,
+            direct_execution=(
+                recipe.direct_execution.model_dump() if recipe.direct_execution else None
+            ),
         )
         _, managed_specs = build_recipe_local_policy_step_specs(recipe_id=0, routes=local_routes)
         input_schema = _validate_direct_execution(
@@ -693,7 +703,8 @@ async def update_recipe(
         else:
             ingredients_by_id = {
                 step.ingredient_id: step.ingredient
-                for step in get_visible_recipe_steps(recipe) if step.ingredient is not None
+                for step in get_visible_recipe_steps(recipe)
+                if step.ingredient is not None
             }
 
         final_communications_mode = "local" if current_local_routes else "inherit"
@@ -716,9 +727,16 @@ async def update_recipe(
                 final_local_routes = []
                 final_comm_specs = []
 
-        if recipe_ingredients is not None or "direct_execution" in update_data or (
-            current_direct_config and (
-                "name" in update_data or "description" in update_data or communications is not None
+        if (
+            recipe_ingredients is not None
+            or "direct_execution" in update_data
+            or (
+                current_direct_config
+                and (
+                    "name" in update_data
+                    or "description" in update_data
+                    or communications is not None
+                )
             )
         ):
             input_schema = _validate_direct_execution(

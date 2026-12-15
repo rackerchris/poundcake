@@ -267,7 +267,9 @@ async def direct_recipe_client_credential(
     row = await db.scalar(query)
     if row is None:
         raise PluginBootstrapError("Recipe automation identity is missing or disabled")
-    if rotate and not await _upsert_internal_hmac_credential(db, row, now=utc_now_db(), rotate=True):
+    if rotate and not await _upsert_internal_hmac_credential(
+        db, row, now=utc_now_db(), rotate=True
+    ):
         raise PluginBootstrapError("Could not rotate recipe automation credential")
     if rotate:
         await db.flush()
@@ -775,8 +777,13 @@ async def _register_internal_service_plugins(db: AsyncSession) -> JSONObject:
             created += 1
             action = "created"
         else:
-            if service_type in get_settings().direct_recipe_clients and row.plugin_type != "internal_plugin":
-                raise PluginBootstrapError(f"Automation service type already in use: {service_type}")
+            if (
+                service_type in get_settings().direct_recipe_clients
+                and row.plugin_type != "internal_plugin"
+            ):
+                raise PluginBootstrapError(
+                    f"Automation service type already in use: {service_type}"
+                )
             row.plugin_type = "internal_plugin"
             row.plugin_tier = "supported"
             row.plugin_log_key = service_type

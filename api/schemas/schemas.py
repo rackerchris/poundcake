@@ -777,14 +777,17 @@ class DirectRecipeRunStatus(DirectRecipeRunReceipt):
     submitted_at: datetime
     updated_at: datetime
     finished_at: datetime | None = None
-    error_code: Literal[
-        "recipe_unavailable",
-        "invalid_plan",
-        "execution_failed",
-        "execution_error",
-        "execution_timeout",
-        "execution_canceled",
-    ] | None = None
+    error_code: (
+        Literal[
+            "recipe_unavailable",
+            "invalid_plan",
+            "execution_failed",
+            "execution_error",
+            "execution_timeout",
+            "execution_canceled",
+        ]
+        | None
+    ) = None
 
 
 class RecipeBase(BaseModel):

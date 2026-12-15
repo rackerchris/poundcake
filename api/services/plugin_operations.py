@@ -195,7 +195,9 @@ async def upsert_recipes(
             recipe_by_name: dict[str, int] = {}
             for recipe_payload in recipes:
                 name = recipe_payload.name
-                result = await db.execute(select(Recipe).where(Recipe.name == name).with_for_update())
+                result = await db.execute(
+                    select(Recipe).where(Recipe.name == name).with_for_update()
+                )
                 recipe = result.scalars().first()
 
                 if recipe is None:

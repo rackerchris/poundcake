@@ -72,7 +72,9 @@ def test_workflow_document_preserves_direct_execution_and_distinguishes_an_omiss
 
     schema = {"type": "object", "properties": {}, "additionalProperties": False}
     for config in ({"enabled": True, "input_schema": schema}, None):
-        document = RepoWorkflowDocument(name="utility", recipe_ingredients=[], direct_execution=config)
+        document = RepoWorkflowDocument(
+            name="utility", recipe_ingredients=[], direct_execution=config
+        )
         raw = yaml.safe_load(dump_workflow_document(document))
         assert raw["direct_execution"] == config
         payload = _document_to_create_payload(load_workflow_document(raw), ingredients=[])
