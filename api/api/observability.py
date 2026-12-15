@@ -42,7 +42,7 @@ from api.services.communications import (
     normalize_destination_target,
     normalize_destination_type,
 )
-from api.services.order_types import order_matches_filters
+from api.services.order_types import is_direct_recipe_order, order_matches_filters
 from api.services.suppression_service import normalize_utc_datetime, suppression_status
 from api.types import OrderScope, OrderType
 
@@ -128,12 +128,13 @@ async def _load_communication_activity(
             order.processing_status or "",
         }:
             continue
-        outcome = dish_ingredient.service_exec_actual_outcome or {}
+        direct_run = is_direct_recipe_order(order.raw_data)
+        outcome = {} if direct_run else dish_ingredient.service_exec_actual_outcome or {}
         ticket_id = outcome.get("ticket_id") if isinstance(outcome, dict) else None
         provider_reference_id = (
             outcome.get("provider_reference_id") if isinstance(outcome, dict) else None
         )
-        operation_id = dish_ingredient.service_exec_id
+        operation_id = None if direct_run else dish_ingredient.service_exec_id
         rows.append(
             CommunicationActivityRecord(
                 communication_id=str(dish_ingredient.id),
@@ -150,7 +151,7 @@ async def _load_communication_activity(
                 operation_id=operation_id,
                 lifecycle_state=dish_ingredient.service_exec_status,
                 remote_state=None,
-                last_error=dish_ingredient.service_exec_error,
+                last_error=None if direct_run else dish_ingredient.service_exec_error,
                 writable=None,
                 reopenable=None,
                 updated_at=dish_ingredient.updated_at,

@@ -1,5 +1,7 @@
 """Reserved PoundCake internal service plugin identities."""
 
+DIRECT_AUTOMATION_SERVICE_PREFIX = "recipe-automation-"
+
 INTERNAL_SERVICE_TYPES: frozenset[str] = frozenset(
     {
         "credential-manager",

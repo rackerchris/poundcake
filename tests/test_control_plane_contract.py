@@ -19,6 +19,7 @@ from api.schemas.schemas import (
     DishIngredientResponse,
     DishIngredientStatusResponse,
     DishStatusResponse,
+    DirectRecipeRunStatus,
     HealthResponse,
     IngredientStatusResponse,
     IncidentTimelineResponse,
@@ -55,6 +56,7 @@ PUBLIC_ROUTES = {
 }
 
 STATUS_RESPONSE_SCHEMAS = (
+    DirectRecipeRunStatus,
     HealthResponse,
     OrderStatusResponse,
     IncidentTimelineResponse,

@@ -29,6 +29,7 @@ from api.models.models import (
     SuppressedEvent,
     SuppressionSummary,
 )
+from api.services.order_types import exclude_direct_recipe_orders
 
 logger = get_logger(__name__)
 
@@ -288,7 +289,11 @@ async def _requeue_still_firing_events(
         if (event.status or "").lower() == "resolved":
             continue
         active_result = await db.execute(
-            select(Order).where(Order.fingerprint == fingerprint, Order.is_active.is_(True))
+            select(Order).where(
+                Order.fingerprint == fingerprint,
+                Order.is_active.is_(True),
+                exclude_direct_recipe_orders(),
+            )
         )
         if active_result.scalars().first():
             continue

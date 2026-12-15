@@ -48,6 +48,8 @@ from api.services.communications_policy import (
     replace_recipe_communication_steps,
 )
 from api.services.recipe_ingredient_cleanup import delete_recipe_ingredients_safely
+from api.services.direct_recipe_inputs import resolve_input_template_defaults, validate_input_schema
+from api.services.workflow_repo_sync import is_platform_managed_recipe
 from api.plugins.contract import (
     ServicePluginContractError,
     validate_service_operation,
@@ -192,20 +194,27 @@ def _resolved_service_exec_parameters(
 
 
 def _validate_service_payloads(
-    ingredients_by_id: dict[int, Ingredient], *, step_specs: list[JSONObject]
+    ingredients_by_id: dict[int, Ingredient], *, step_specs: list[JSONObject],
+    input_schema: dict | None = None,
 ) -> None:
     for spec in step_specs:
-        if bool(spec.get("service_payload_from_order")):
+        from_order = bool(spec.get("service_payload_from_order"))
+        if from_order and input_schema is None:
             continue
         ingredient = ingredients_by_id.get(int(spec["ingredient_id"]))
         if ingredient is None:
             continue
-        schema = getattr(ingredient, "payload_schema", None)
-        if schema is None:
-            continue
         try:
+            payload, uses_inputs = resolve_input_template_defaults(
+                _resolved_service_payload(ingredient, spec), input_schema
+            )
+            if from_order and not uses_inputs:
+                continue
+            schema = getattr(ingredient, "payload_schema", None)
+            if schema is None:
+                continue
             validate_service_payload_for_operation(
-                _resolved_service_payload(ingredient, spec),
+                payload,
                 schema,
                 _resolved_service_exec_parameters(ingredient, spec),
             )
@@ -217,6 +226,36 @@ def _validate_service_payloads(
                     f"service_payload invalid: {exc}"
                 ),
             ) from exc
+
+
+def _validate_direct_execution(
+    recipe: Recipe,
+    *,
+    visible_specs: list[JSONObject],
+    comm_specs: list[JSONObject],
+    was_platform_managed: bool = False,
+) -> dict | None:
+    config = getattr(recipe, "direct_execution", None)
+    schema = config["input_schema"] if config else None
+    try:
+        if config:
+            validate_input_schema(schema)
+        if config and config["enabled"]:
+            if was_platform_managed or is_platform_managed_recipe(recipe):
+                raise ServicePluginContractError("Platform-managed recipes cannot opt in to direct execution")
+            if not any(
+                step.get("run_phase") in {"firing", "both"}
+                and step.get("run_condition") == "always"
+                for step in [*visible_specs, *comm_specs]
+            ):
+                raise ServicePluginContractError("Direct execution requires an eligible firing step")
+        for spec in comm_specs:
+            _, uses_inputs = resolve_input_template_defaults(spec.get("service_payload"), schema)
+            if uses_inputs:
+                raise ServicePluginContractError("Managed communications cannot reference run inputs")
+    except ServicePluginContractError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return schema
 
 
 def _validate_service_operations(
@@ -262,6 +301,7 @@ async def _serialize_recipe(db: AsyncSession, recipe: Recipe) -> JSONObject:
         "description": recipe.description,
         "enabled": recipe.enabled,
         "clear_timeout_sec": recipe.clear_timeout_sec,
+        "direct_execution": getattr(recipe, "direct_execution", None),
         "created_at": recipe.created_at,
         "updated_at": recipe.updated_at,
         "deleted": recipe.deleted,
@@ -417,7 +457,6 @@ async def create_recipe(
         ingredients_by_id = await _validate_ingredient_ids(db, step_specs=visible_step_specs)
         _validate_active_ingredients(ingredients_by_id, allow_inactive=False)
         _validate_non_communication_ingredients(ingredients_by_id)
-        _validate_service_payloads(ingredients_by_id, step_specs=visible_step_specs)
         _validate_service_operations(ingredients_by_id, step_specs=visible_step_specs)
         await _validate_effective_communications(
             db,
@@ -435,6 +474,14 @@ async def create_recipe(
             description=recipe.description,
             enabled=recipe.enabled,
             clear_timeout_sec=recipe.clear_timeout_sec,
+            direct_execution=recipe.direct_execution.model_dump() if recipe.direct_execution else None,
+        )
+        _, managed_specs = build_recipe_local_policy_step_specs(recipe_id=0, routes=local_routes)
+        input_schema = _validate_direct_execution(
+            db_recipe, visible_specs=visible_step_specs, comm_specs=managed_specs
+        )
+        _validate_service_payloads(
+            ingredients_by_id, step_specs=visible_step_specs, input_schema=input_schema
         )
         db.add(db_recipe)
         await db.flush()
@@ -628,6 +675,11 @@ async def update_recipe(
         update_data = payload.model_dump(exclude_unset=True)
         recipe_ingredients = update_data.pop("recipe_ingredients", None)
         communications = update_data.pop("communications", None)
+        current_direct_config = getattr(recipe, "direct_execution", None)
+        direct_config = update_data.get("direct_execution", current_direct_config)
+        was_platform_managed = bool(
+            direct_config and direct_config.get("enabled") and is_platform_managed_recipe(recipe)
+        )
         for key, value in update_data.items():
             setattr(recipe, key, value)
 
@@ -637,8 +689,12 @@ async def update_recipe(
             ingredients_by_id = await _validate_ingredient_ids(db, step_specs=final_visible_specs)
             _validate_active_ingredients(ingredients_by_id, allow_inactive=False)
             _validate_non_communication_ingredients(ingredients_by_id)
-            _validate_service_payloads(ingredients_by_id, step_specs=final_visible_specs)
             _validate_service_operations(ingredients_by_id, step_specs=final_visible_specs)
+        else:
+            ingredients_by_id = {
+                step.ingredient_id: step.ingredient
+                for step in get_visible_recipe_steps(recipe) if step.ingredient is not None
+            }
 
         final_communications_mode = "local" if current_local_routes else "inherit"
         final_local_routes = current_local_routes
@@ -659,6 +715,21 @@ async def update_recipe(
             else:
                 final_local_routes = []
                 final_comm_specs = []
+
+        if recipe_ingredients is not None or "direct_execution" in update_data or (
+            current_direct_config and (
+                "name" in update_data or "description" in update_data or communications is not None
+            )
+        ):
+            input_schema = _validate_direct_execution(
+                recipe,
+                visible_specs=final_visible_specs,
+                comm_specs=[spec.get("managed_spec", spec) for spec in final_comm_specs],
+                was_platform_managed=was_platform_managed,
+            )
+            _validate_service_payloads(
+                ingredients_by_id, step_specs=final_visible_specs, input_schema=input_schema
+            )
 
         await _validate_effective_communications(
             db,

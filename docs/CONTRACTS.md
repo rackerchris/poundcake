@@ -10,9 +10,9 @@ This document is an executable contract index. Each major invariant below must b
 
 | Contract area | Primary coverage |
 | --- | --- |
-| Workflow execution path | `tests/test_control_plane_contract.py`, `tests/test_cook_dispatch.py`, `tests/test_expediter_runner.py`, `tests/test_dishwasher.py`, `tests/test_timer_contract.py`, `tests/test_dish_planner.py`, e2e shell harnesses |
+| Workflow execution path | `tests/test_control_plane_contract.py`, `tests/test_cook_dispatch.py`, `tests/test_direct_recipe_runs.py`, `tests/test_expediter_runner.py`, `tests/test_dishwasher.py`, `tests/test_timer_contract.py`, `tests/test_dish_planner.py`, e2e shell harnesses |
 | Database access | `tests/test_database_access.py`, `tests/test_adapter_db_boundary.py`, `tests/test_database_cleanup.py`, `tests/test_deployment_security.py` |
-| RBAC and endpoint separation | `tests/test_control_plane_contract.py`, `tests/test_auth_integration.py`, `tests/test_auth_service.py`, `tests/test_internal_hmac_auth.py`, `tests/test_webhook_auth.py` |
+| RBAC and endpoint separation | `tests/test_control_plane_contract.py`, `tests/test_auth_integration.py`, `tests/test_auth_service.py`, `tests/test_direct_recipe_runs.py`, `tests/test_internal_hmac_auth.py`, `tests/test_webhook_auth.py` |
 | Credential management | `tests/test_plugin_credentials.py`, `tests/test_external_plugin_credentials_contract.py`, `tests/test_internal_hmac_auth.py`, `tests/test_service_identity.py`, `tests/test_plugin_bootstrap.py` |
 | Plugin contract | `tests/test_plugin_contract.py`, `tests/test_plugin_bootstrap.py`, `tests/test_plugin_capabilities.py`, per-plugin tests under `tests/test_*_plugin.py` |
 | Service registry | `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`, `tests/test_plugin_operations.py`, `tests/test_plugin_bootstrap.py` |
@@ -38,7 +38,8 @@ ALL execution MUST follow the singular order pipeline. There are no bypasses.
 
 ### Workflow Invariants
 
-- **Every execution enters through the order pipeline.** Alertmanager webhooks, scheduled plugin work, and manual run requests all surface as orders. No component may execute provider work outside this path.
+- **Every execution enters through the order pipeline.** Alertmanager webhooks, scheduled plugin work, manual run requests, and direct recipe runs all surface as orders. No component may execute provider work outside this path.
+- **A direct order binds to one recipe ID at intake.** Only the scoped recipe run endpoint creates a `direct_recipe` order. Cook resolves its private binding before alert-group or catch-all lookup and plans one dish from eligible recipe-local steps. Alert correlation, suppression, resolving dispatch, and inherited communications apply to their existing order paths. Only the submitting service principal can use the run status endpoint. See [direct recipe execution](DIRECT_RECIPE_EXECUTION.md).
 - **Expediter is the sole outbound gateway.** No component may call `adapter.dispatch`, `adapter.poll`, or `adapter.cancel` directly. Only Expediter invokes plugin adapter workload methods.
 - **Order intake does not execute work.** One-off operator actions may submit manual orders, but order intake must not call Cook, Expediter, dish advancement, or runtime reconciliation locally.
 - **Provider-mutating operator actions are order-backed.** Prometheus reloads, Genestack alert exports, Kubernetes PrometheusRule create/update, suppression lifecycle changes, plugin connection tests, and UI operator actions return order acceptance rather than inline provider execution.

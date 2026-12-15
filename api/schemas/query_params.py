@@ -72,7 +72,7 @@ class DishQueryParams(BaseModel):
     )
     order_type: Optional[OrderType] = Field(
         None,
-        description="Filter by explicit order type (webhook_alert/scheduled_task/manual)",
+        description="Filter by explicit order type (webhook_alert/scheduled_task/manual/direct_recipe)",
     )
     limit: int = Field(
         100, ge=1, le=1000, description="Maximum number of results to return (1-1000)"
@@ -126,7 +126,7 @@ class OrderQueryParams(BaseModel):
     )
     order_type: Optional[OrderType] = Field(
         None,
-        description="Filter by explicit order type (webhook_alert/scheduled_task/manual)",
+        description="Filter by explicit order type (webhook_alert/scheduled_task/manual/direct_recipe)",
     )
     limit: int = Field(
         100, ge=1, le=1000, description="Maximum number of results to return (1-1000)"

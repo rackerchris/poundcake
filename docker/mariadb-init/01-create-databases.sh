@@ -36,6 +36,7 @@ mariadb -uroot -p"${MYSQL_ROOT_PASSWORD}" <<-EOSQL
     GRANT SELECT ON poundcake.dishes TO 'poundcake_api'@'%';
     GRANT SELECT ON poundcake.dish_ingredients TO 'poundcake_api'@'%';
     GRANT SELECT ON poundcake.orders TO 'poundcake_api'@'%';
+    GRANT SELECT, INSERT, UPDATE ON poundcake.direct_recipe_runs TO 'poundcake_api'@'%';
     GRANT SELECT ON poundcake.alert_suppressions TO 'poundcake_api'@'%';
     GRANT SELECT ON poundcake.alert_suppression_matchers TO 'poundcake_api'@'%';
     GRANT SELECT ON poundcake.suppressed_events TO 'poundcake_api'@'%';

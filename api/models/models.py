@@ -21,6 +21,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -31,6 +32,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 # We use the explicit MariaDB/MySQL JSON type to ensure the dialect handles serialization properly
 from sqlalchemy.dialects.mysql import JSON as MYSQL_JSON
+from sqlalchemy.dialects.mysql import VARBINARY
 from api.core.database import Base
 from api.core.time import utc_now_db
 
@@ -108,6 +110,7 @@ class Recipe(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     clear_timeout_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    direct_execution: Mapped[JSONObject | None] = mapped_column(MYSQL_JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=get_utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -686,6 +689,26 @@ class Order(Base):
         if self.created_at is None or self.updated_at is None:
             return None
         return max(0, int((self.updated_at - self.created_at).total_seconds()))
+
+
+class DirectRecipeRun(Base):
+    """Private, immutable intake binding and request data for one direct order."""
+
+    __tablename__ = "direct_recipe_runs"
+    __table_args__ = (
+        UniqueConstraint("principal_id", "idempotency_key", name="ux_direct_run_principal_key"),
+    )
+
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True)
+    # Keep both identifiers after the recipe or submitting principal has been removed.
+    recipe_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    principal_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    idempotency_key: Mapped[bytes] = mapped_column(
+        LargeBinary(128).with_variant(VARBINARY(128), "mysql", "mariadb"), nullable=False
+    )
+    request_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    inputs: Mapped[JSONObject] = mapped_column(MYSQL_JSON, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class AlertSuppression(Base):

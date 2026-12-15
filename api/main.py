@@ -26,6 +26,8 @@ from api.api.health import router as health_router
 from api.api.cook import router as cook_router
 from api.api.expediter import router as expediter_router
 from api.api.recipes import router as recipes_router
+from api.api.direct_recipe_runs import router as direct_recipe_runs_router
+from api.services.auth_service import is_direct_recipe_run_path
 from api.api.dishes import router as dishes_router
 from api.api.orders import router as orders_router
 from api.api.auth import router as auth_router
@@ -145,6 +147,7 @@ app.include_router(scheduled_tasks_router, prefix="/api/v1", tags=["infrastructu
 
 # Business Logic
 app.include_router(recipes_router, prefix="/api/v1", tags=["logic"])
+app.include_router(direct_recipe_runs_router, prefix="/api/v1", tags=["logic"])
 app.include_router(dishes_router, prefix="/api/v1", tags=["executor"])
 
 # Alert Ingestion (webhook)
@@ -162,6 +165,11 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """Sanitized 422 response that hides Pydantic internals."""
     req_id = getattr(request.state, "req_id", "UNKNOWN")
+    if is_direct_recipe_run_path(request.url.path, request.method):
+        return JSONResponse(
+            status_code=422,
+            content={"error": "validation_error", "detail": "Invalid recipe run request", "req_id": req_id},
+        )
     logger.warning(
         "Request validation failed", extra={"req_id": req_id, "errors": exc.errors()}, exc_info=True
     )

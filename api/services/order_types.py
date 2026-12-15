@@ -4,8 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func
+
+from api.models.models import Order
+
 from api.types import (
     ALL_ORDER_TYPES,
+    DIRECT_RECIPE_ORDER_TYPE,
     MANUAL_ORDER_TYPE,
     OPERATOR_ORDER_TYPES,
     SCHEDULED_TASK_ORDER_TYPE,
@@ -44,9 +49,19 @@ def order_is_subject_to_alert_suppressions(raw_data: Any) -> bool:
     if raw.get("operator_action") is True:
         return False
     order_type = normalize_order_type(raw.get("order_type"))
-    if order_type in {MANUAL_ORDER_TYPE, SCHEDULED_TASK_ORDER_TYPE}:
+    if order_type in {MANUAL_ORDER_TYPE, SCHEDULED_TASK_ORDER_TYPE, DIRECT_RECIPE_ORDER_TYPE}:
         return False
     return order_type in {WEBHOOK_ALERT_ORDER_TYPE, None}
+
+
+def is_direct_recipe_order(raw_data: Any) -> bool:
+    return isinstance(raw_data, dict) and raw_data.get("order_type") == DIRECT_RECIPE_ORDER_TYPE
+
+
+def exclude_direct_recipe_orders():
+    """SQL predicate that preserves legacy rows without an explicit type."""
+    order_type = Order.raw_data["order_type"].as_string()
+    return func.coalesce(order_type, "") != DIRECT_RECIPE_ORDER_TYPE
 
 
 def order_scope_types(scope: OrderScope | None) -> frozenset[OrderType]:

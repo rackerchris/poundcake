@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.schemas.schemas import DirectExecutionConfig
 from api.types import JSONObject
 
 
@@ -47,6 +48,7 @@ class RepoWorkflowDocument(BaseModel):
     description: str | None = None
     enabled: bool = True
     clear_timeout_sec: int | None = Field(default=None, gt=0)
+    direct_execution: DirectExecutionConfig | None = None
     communications: JSONObject = Field(default_factory=lambda: {"mode": "inherit", "routes": []})
     recipe_ingredients: list[RepoWorkflowStep] = Field(...)
 
@@ -57,7 +59,8 @@ def slug_workflow_name(value: str) -> str:
 
 
 def dump_workflow_document(document: RepoWorkflowDocument) -> str:
-    return yaml.safe_dump(document.model_dump(mode="python"), sort_keys=False)
+    exclude = {"direct_execution"} if "direct_execution" not in document.model_fields_set else set()
+    return yaml.safe_dump(document.model_dump(mode="python", exclude=exclude), sort_keys=False)
 
 
 def load_workflow_document(payload: Any) -> RepoWorkflowDocument:

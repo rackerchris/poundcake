@@ -57,19 +57,28 @@ async def import_workflow_repo(
     for payload in payloads:
         result = await db.execute(select(Recipe).where(Recipe.name == payload.name))
         existing = result.scalars().first()
-        if existing is None:
+        existing_id = existing.id if existing is not None else None
+        # Recipe authoring owns its own write transaction.
+        await db.rollback()
+        if existing_id is None:
             await create_recipe(request=request, recipe=payload, db=db, _context=_context)
             created += 1
             continue
+        direct_execution = (
+            {"direct_execution": payload.direct_execution}
+            if "direct_execution" in payload.model_fields_set
+            else {}
+        )
         await update_recipe(
             request=request,
-            recipe_id=existing.id,
+            recipe_id=existing_id,
             payload=RecipeUpdate(
                 description=payload.description,
                 enabled=payload.enabled,
                 clear_timeout_sec=payload.clear_timeout_sec,
                 recipe_ingredients=payload.recipe_ingredients,
                 communications=payload.communications,
+                **direct_execution,
             ),
             db=db,
             _context=_context,

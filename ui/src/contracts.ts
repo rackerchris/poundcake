@@ -14,7 +14,7 @@ const numberRecordSchema = z.record(z.string(), z.number());
 const repoSyncExportValueSchema = z.union([z.string(), z.number(), z.null()]);
 const pluginHealthStatusSchema = z.enum(["unknown", "initializing", "healthy", "degraded", "failed", "disabled"]);
 const pluginTierSchema = z.enum(["community", "supported"]);
-const orderTypeSchema = z.enum(["webhook_alert", "scheduled_task", "manual"]);
+const orderTypeSchema = z.enum(["webhook_alert", "scheduled_task", "manual", "direct_recipe"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -873,6 +873,10 @@ export const recipeRecordSchema = strictObject({
   description: z.string().nullable().optional(),
   enabled: z.boolean(),
   clear_timeout_sec: z.number().nullable().optional(),
+  direct_execution: strictObject({
+    enabled: z.boolean(),
+    input_schema: z.record(z.string(), z.unknown()),
+  }).nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
   deleted: z.boolean(),

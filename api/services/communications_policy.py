@@ -601,6 +601,7 @@ async def ensure_global_policy_recipe(db: AsyncSession) -> Recipe:
         await db.flush()
     else:
         recipe.description = f"{MANAGED_DESCRIPTION_GLOBAL} Global communications policy"
+        recipe.direct_execution = None
         recipe.enabled = True
         recipe.deleted = False
         recipe.deleted_at = None
@@ -765,6 +766,7 @@ async def sync_fallback_policy_recipe(
         await db.flush()
     else:
         recipe.description = f"{MANAGED_DESCRIPTION_FALLBACK} Fallback communications policy"
+        recipe.direct_execution = None
         recipe.deleted = False
         recipe.deleted_at = None
         recipe.updated_at = now

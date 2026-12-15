@@ -13,6 +13,7 @@ from sqlalchemy.orm import joinedload
 from api.core.config import get_settings
 from api.core.time import utc_now_db
 from api.models.models import Ingredient, Recipe, RecipeIngredient
+from api.plugins.catalog import get_enabled_plugins_for_bootstrap
 from api.plugins.github.client import GitHubClient, GitHubClientError
 from api.schemas.schemas import (
     RecipeCommunicationsConfig,
@@ -22,12 +23,16 @@ from api.schemas.schemas import (
     RepoSyncResponse,
 )
 from api.services.communications_policy import (
+    MANAGED_DESCRIPTION_FALLBACK,
+    MANAGED_DESCRIPTION_GLOBAL,
+    MANAGED_RECIPE_NAME_GLOBAL,
     get_recipe_local_routes,
     get_visible_recipe_steps,
     is_hidden_workflow_recipe,
     route_payloads_for_response,
 )
 from api.services.credential_manager import read_adapter_credential_with_policy
+from api.services.plugin_operations import is_plugin_managed_recipe
 from api.services.workflow_repo_documents import (
     RepoActionReference,
     RepoWorkflowDocument,
@@ -54,6 +59,41 @@ _SYSTEM_WORKFLOW_PREFIXES = (
 def is_system_workflow_recipe(recipe: Recipe) -> bool:
     name = str(getattr(recipe, "name", "") or "")
     return name.startswith(_SYSTEM_WORKFLOW_PREFIXES)
+
+
+def is_platform_managed_recipe(recipe: Recipe) -> bool:
+    """Recognize ownership markers and names reserved for platform workflows."""
+    name = recipe.name.strip().casefold()
+    description = recipe.description or ""
+    catch_all = (get_settings().catch_all_recipe_name or "").strip().casefold()
+    if (
+        name == MANAGED_RECIPE_NAME_GLOBAL
+        or name == catch_all
+        or name.startswith(_SYSTEM_WORKFLOW_PREFIXES)
+        or is_plugin_managed_recipe(recipe)
+        or description.startswith((MANAGED_DESCRIPTION_GLOBAL, MANAGED_DESCRIPTION_FALLBACK))
+    ):
+        return True
+    plugins, _ = get_enabled_plugins_for_bootstrap()
+    return any(
+        name == template["name"].strip().casefold()
+        for plugin in plugins
+        for template in plugin.recipe_templates
+    )
+
+
+def direct_recipe_input_schema(recipe: Recipe) -> dict | None:
+    config = recipe.direct_execution
+    if (
+        recipe.deleted
+        or not recipe.enabled
+        or not isinstance(config, dict)
+        or config.get("enabled") is not True
+        or not isinstance(config.get("input_schema"), dict)
+        or is_platform_managed_recipe(recipe)
+    ):
+        return None
+    return config["input_schema"]
 
 
 def _normalize_repo_directory(value: str, *, label: str) -> str:
@@ -118,6 +158,7 @@ def _recipe_to_document(recipe: Recipe) -> RepoWorkflowDocument:
         description=recipe.description,
         enabled=recipe.enabled,
         clear_timeout_sec=recipe.clear_timeout_sec,
+        **({"direct_execution": recipe.direct_execution} if getattr(recipe, "direct_execution", None) is not None else {}),
         communications=communications,
         recipe_ingredients=steps,
     )
@@ -172,6 +213,7 @@ def _document_to_create_payload(
         description=document.description,
         enabled=document.enabled,
         clear_timeout_sec=document.clear_timeout_sec,
+        **({"direct_execution": document.direct_execution} if "direct_execution" in document.model_fields_set else {}),
         recipe_ingredients=steps,
         communications=communications,
     )

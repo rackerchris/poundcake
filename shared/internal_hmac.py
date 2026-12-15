@@ -12,6 +12,7 @@ INTERNAL_HMAC_SCHEME = "HMAC"
 INTERNAL_HMAC_KEY_ID_HEADER = "X-PoundCake-Internal-Key-ID"
 INTERNAL_HMAC_TIMESTAMP_HEADER = "X-PoundCake-Timestamp"
 INTERNAL_HMAC_NONCE_HEADER = "X-PoundCake-Nonce"
+INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 
 
 def canonical_request_path(url_or_path: str) -> str:
@@ -32,6 +33,7 @@ def build_internal_hmac_headers(
     body: bytes = b"",
     timestamp: str | None = None,
     nonce: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, str]:
     """Build internal HMAC auth headers for one PoundCake control-plane request."""
     ts = timestamp or str(int(time.time()))
@@ -43,14 +45,18 @@ def build_internal_hmac_headers(
         path,
         body,
         nonce=request_nonce,
+        idempotency_key=idempotency_key,
     )
     signature = hmac_sha256_hex(secret, signing_payload)
-    return {
+    headers = {
         "Authorization": f"{INTERNAL_HMAC_SCHEME} {key_id}:{signature}",
         INTERNAL_HMAC_KEY_ID_HEADER: key_id,
         INTERNAL_HMAC_TIMESTAMP_HEADER: ts,
         INTERNAL_HMAC_NONCE_HEADER: request_nonce,
     }
+    if idempotency_key is not None:
+        headers[INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER] = idempotency_key
+    return headers
 
 
 def build_internal_hmac_signing_payload(
@@ -60,12 +66,15 @@ def build_internal_hmac_signing_payload(
     body: bytes,
     *,
     nonce: str,
+    idempotency_key: str | None = None,
 ) -> str:
     """Build the signed payload for internal control-plane HMAC requests."""
     base_payload = build_hmac_signing_payload(timestamp, method, path, body)
-    if not nonce:
-        return base_payload
-    return f"{base_payload}\n{nonce}"
+    if nonce:
+        base_payload = f"{base_payload}\n{nonce}"
+    if idempotency_key is not None:
+        base_payload = f"{base_payload}\n{INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER}:{idempotency_key}"
+    return base_payload
 
 
 def parse_internal_hmac_authorization(value: str) -> tuple[str, str] | None:

@@ -62,6 +62,7 @@ from api.services.auth_service import (
     ensure_request_authorized,
     get_enabled_provider_metadata,
     get_oidc_authorize_url,
+    is_direct_recipe_run_path,
     get_principal_by_id,
     get_role_binding,
     get_session_store,
@@ -79,6 +80,7 @@ from api.services.auth_service import (
 )
 from shared.hmac import hmac_sha256_hex
 from shared.internal_hmac import (
+    INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER,
     INTERNAL_HMAC_KEY_ID_HEADER,
     INTERNAL_HMAC_NONCE_HEADER,
     INTERNAL_HMAC_TIMESTAMP_HEADER,
@@ -280,7 +282,9 @@ async def require_auth_if_enabled(
         if context is None:
             if resolution_error:
                 raise HTTPException(status_code=403, detail=resolution_error)
-            if "text/html" in request.headers.get("accept", ""):
+            if "text/html" in request.headers.get("accept", "") and not is_direct_recipe_run_path(
+                request.url.path, request.method
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_307_TEMPORARY_REDIRECT,
                     headers={"Location": "/login"},
@@ -372,6 +376,13 @@ async def _internal_hmac_context(
     if normalized_method in _HMAC_REPLAY_PROTECTED_METHODS:
         if not nonce or len(nonce) > 256:
             return None
+    idempotency_key = None
+    if normalized_method == "POST" and is_direct_recipe_run_path(request.url.path, normalized_method):
+        keys = request.headers.getlist(INTERNAL_HMAC_IDEMPOTENCY_KEY_HEADER)
+        if len(keys) > 1:
+            return None
+        if keys:
+            idempotency_key = keys[0]
 
     async def _verify(session: AsyncSession) -> AuthContext | None:
         credential = await internal_hmac_credential_for_key(session, key_id)
@@ -384,6 +395,7 @@ async def _internal_hmac_context(
             path,
             body,
             nonce=nonce,
+            idempotency_key=idempotency_key,
         )
         expected_signature = hmac_sha256_hex(credential.secret, signing_payload)
         if not secrets.compare_digest(signature, expected_signature):

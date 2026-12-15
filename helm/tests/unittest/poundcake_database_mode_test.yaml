@@ -61,7 +61,7 @@ tests:
           count: 0
         template: templates/poundcake-pvcs.yaml
       - hasDocuments:
-          count: 78
+          count: 80
         template: templates/poundcake-shared-mariadb.yaml
       - equal:
           path: kind
@@ -90,6 +90,48 @@ tests:
           pattern: 'DB_SVC="shared-pc-mariadb"'
         template: templates/poundcake-startup-jobs.yaml
         documentIndex: 0
+
+  - it: grants private direct-run reads only to the application API
+    template: templates/poundcake-shared-mariadb.yaml
+    set:
+      poundcake.enabled: true
+      fullnameOverride: poundcake
+      database.mode: shared_operator
+      database.sharedOperator.serverName: shared-pc-mariadb
+    documentSelector:
+      path: metadata.name
+      value: poundcake-db-grant-api-read-direct-recipe-runs
+    asserts:
+      - equal:
+          path: spec.table
+          value: direct_recipe_runs
+      - equal:
+          path: spec.username
+          value: poundcake_api
+      - equal:
+          path: spec.privileges
+          value: [SELECT]
+
+  - it: grants the application API only the direct-run writes used by the service
+    template: templates/poundcake-shared-mariadb.yaml
+    set:
+      poundcake.enabled: true
+      fullnameOverride: poundcake
+      database.mode: shared_operator
+      database.sharedOperator.serverName: shared-pc-mariadb
+    documentSelector:
+      path: metadata.name
+      value: poundcake-db-grant-api-write-direct-recipe-runs
+    asserts:
+      - equal:
+          path: spec.table
+          value: direct_recipe_runs
+      - equal:
+          path: spec.username
+          value: poundcake_api
+      - equal:
+          path: spec.privileges
+          value: [INSERT, UPDATE]
 
   - it: skips shared operator provisioning CRs when provisionResources is false
     set:

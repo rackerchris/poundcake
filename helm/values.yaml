@@ -226,6 +226,8 @@ bakery:
 auth:
   # Enable authentication for web UI and API
   enabled: true
+  # Internal HMAC client name to allowed recipe IDs. An empty list retains status access.
+  directRecipeClients: {}
   # Browser origins allowed to send cross-origin UI requests to the API.
   # Keep this explicit in production; do not use ["*"] when browser OIDC login
   # is enabled.

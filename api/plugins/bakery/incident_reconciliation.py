@@ -31,6 +31,7 @@ from api.services.communications import (
     normalize_destination_type,
 )
 from api.services.communications_policy import POLICY_METADATA_KEY
+from api.services.order_types import exclude_direct_recipe_orders
 from api.services.prometheus_service import get_prometheus_client
 
 logger = get_logger(__name__)
@@ -1058,7 +1059,7 @@ async def reconcile_active_orders(
     stmt = (
         select(Order)
         .where(Order.processing_status.in_(RECONCILE_ACTIVE_STATUSES))
-        .where(Order.is_active.is_(True))
+        .where(Order.is_active.is_(True), exclude_direct_recipe_orders())
         .order_by(Order.created_at.asc())
         .limit(effective_limit)
         .options(

@@ -68,6 +68,7 @@ OrderType = Literal[
     "webhook_alert",
     "scheduled_task",
     "manual",
+    "direct_recipe",
 ]
 
 OrderScope = Literal[
@@ -79,12 +80,15 @@ OrderScope = Literal[
 WEBHOOK_ALERT_ORDER_TYPE: OrderType = "webhook_alert"
 SCHEDULED_TASK_ORDER_TYPE: OrderType = "scheduled_task"
 MANUAL_ORDER_TYPE: OrderType = "manual"
+DIRECT_RECIPE_ORDER_TYPE: OrderType = "direct_recipe"
 
 ALL_ORDER_TYPES: frozenset[OrderType] = frozenset(
-    {WEBHOOK_ALERT_ORDER_TYPE, SCHEDULED_TASK_ORDER_TYPE, MANUAL_ORDER_TYPE}
+    {WEBHOOK_ALERT_ORDER_TYPE, SCHEDULED_TASK_ORDER_TYPE, MANUAL_ORDER_TYPE, DIRECT_RECIPE_ORDER_TYPE}
 )
 OPERATOR_ORDER_TYPES: frozenset[OrderType] = frozenset({WEBHOOK_ALERT_ORDER_TYPE})
-SYSTEM_ORDER_TYPES: frozenset[OrderType] = frozenset({SCHEDULED_TASK_ORDER_TYPE})
+SYSTEM_ORDER_TYPES: frozenset[OrderType] = frozenset(
+    {SCHEDULED_TASK_ORDER_TYPE, DIRECT_RECIPE_ORDER_TYPE}
+)
 
 # =============================================================================
 # Recipe Ingredient Types

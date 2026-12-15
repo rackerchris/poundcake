@@ -627,6 +627,8 @@ spec:
             {{- include "poundcake.bakeryEnv" . | nindent 12 }}
             - name: POUNDCAKE_AUTH_ENABLED
               value: {{ .Values.auth.enabled | quote }}
+            - name: POUNDCAKE_DIRECT_RECIPE_CLIENTS
+              value: {{ .Values.auth.directRecipeClients | toJson | quote }}
             - name: SERVICE_NAME
               value: "plugin-registry"
 ---
@@ -696,6 +698,8 @@ spec:
                 secretKeyRef:
                   name: poundcake-secrets
                   key: SERVICE_IDENTITY_CREDENTIAL_ENCRYPTION_KEY
+            - name: POUNDCAKE_DIRECT_RECIPE_CLIENTS
+              value: {{ .Values.auth.directRecipeClients | toJson | quote }}
             - name: SERVICE_NAME
               value: "service-identity-manager"
 ---

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from api.models.models import Order
-from api.services.order_types import ensure_raw_data_order_type
+from api.services.order_types import exclude_direct_recipe_orders
 from api.types import WEBHOOK_ALERT_ORDER_TYPE
 from api.core.config import get_settings
 from api.core.logging import get_logger
@@ -58,7 +58,9 @@ def _is_retryable_lock_error(exc: OperationalError) -> bool:
 
 async def _active_order(db: AsyncSession, fingerprint: str) -> Order | None:
     result = await db.execute(
-        select(Order).where(Order.fingerprint_when_active == fingerprint).with_for_update()
+        select(Order)
+        .where(Order.fingerprint_when_active == fingerprint, exclude_direct_recipe_orders())
+        .with_for_update()
     )
     return result.scalars().first()
 
@@ -66,7 +68,11 @@ async def _active_order(db: AsyncSession, fingerprint: str) -> Order | None:
 async def _latest_warning_order(db: AsyncSession, fingerprint: str) -> Order | None:
     result = await db.execute(
         select(Order)
-        .where(Order.fingerprint == fingerprint, Order.severity == "warning")
+        .where(
+            Order.fingerprint == fingerprint,
+            Order.severity == "warning",
+            exclude_direct_recipe_orders(),
+        )
         .order_by(Order.created_at.desc())
         .limit(1)
         .with_for_update()
@@ -104,7 +110,7 @@ def _noop_warning_values(alert_data: dict, labels: dict, group_name: str) -> dic
         "instance": labels.get("instance"),
         "labels": labels,
         "annotations": alert_data.get("annotations", {}),
-        "raw_data": ensure_raw_data_order_type(alert_data, WEBHOOK_ALERT_ORDER_TYPE),
+        "raw_data": {**alert_data, "order_type": WEBHOOK_ALERT_ORDER_TYPE},
         "remediation_outcome": "none",
         "clear_timeout_sec": None,
         "clear_deadline_at": None,
@@ -317,6 +323,7 @@ async def _process_alert(
                         .where(
                             Order.fingerprint == fingerprint,
                             func.lower(Order.alert_status) != "resolved",
+                            exclude_direct_recipe_orders(),
                         )
                         .order_by(Order.created_at.desc())
                         .with_for_update()
@@ -339,10 +346,7 @@ async def _process_alert(
                             correlation_key=_correlation_key_from_labels(labels),
                             labels=labels,
                             annotations=alert_data.get("annotations", {}),
-                            raw_data=ensure_raw_data_order_type(
-                                alert_data,
-                                WEBHOOK_ALERT_ORDER_TYPE,
-                            ),
+                            raw_data={**alert_data, "order_type": WEBHOOK_ALERT_ORDER_TYPE},
                             counter=1,
                             starts_at=_parse_alert_time(alert_data.get("startsAt")),
                             remediation_outcome="pending",

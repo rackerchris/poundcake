@@ -29,6 +29,7 @@ from api.core.logging import get_logger
 from api.core.time import utc_now_db
 from api.plugins.catalog import get_enabled_plugins_for_bootstrap, missing_helper_capabilities_for
 from api.plugins.base import ExecutionAdapter
+from api.core.config import get_settings
 from api.plugins.internal_services import INTERNAL_SERVICE_TYPES
 from api.plugins.manifest import ServicePlugin as ServicePluginManifest
 from api.plugins.manifest import SUPPORTED_PLUGIN_TYPES
@@ -37,7 +38,10 @@ from api.services.credentials import (
     decrypt_service_identity_payload,
 )
 from api.services.credential_manager import mark_adapter_credential_error
-from api.services.service_identity import upsert_internal_hmac_credential
+from api.services.service_identity import (
+    internal_hmac_credential_for_key,
+    upsert_internal_hmac_credential,
+)
 from api.plugins.contract import (
     ServicePluginContractError,
     validate_service_operation,
@@ -199,6 +203,7 @@ async def _upsert_internal_hmac_credential(
     row: ServicePlugin,
     *,
     now: datetime,
+    rotate: bool = False,
 ) -> bool:
     credential_key_id = _internal_hmac_key_id(row.service_type)
     from api.models.models import ServiceIdentityCredential
@@ -212,7 +217,7 @@ async def _upsert_internal_hmac_credential(
     )
     credential = result.scalar_one_or_none()
     secret = ""
-    if credential is not None:
+    if credential is not None and not rotate:
         try:
             existing_payload = decrypt_service_identity_payload(credential.encrypted_payload)
         except ServicePluginCredentialError as exc:
@@ -244,6 +249,33 @@ async def _upsert_internal_hmac_credential(
     row.credential_error = None
     row.last_credential_bootstrap_at = row.last_credential_bootstrap_at or now
     return True
+
+
+async def direct_recipe_client_credential(
+    db: AsyncSession, service_type: str, *, rotate: bool = False
+) -> JSONObject:
+    """Read or rotate a configured automation credential using the identity-manager role."""
+    if service_type not in get_settings().direct_recipe_clients:
+        raise PluginBootstrapError("Unknown recipe automation client")
+    query = select(ServicePlugin).where(
+        ServicePlugin.service_type == service_type,
+        ServicePlugin.plugin_type == "internal_plugin",
+        ServicePlugin.enabled.is_(True),
+    )
+    if rotate:
+        query = query.with_for_update()
+    row = await db.scalar(query)
+    if row is None:
+        raise PluginBootstrapError("Recipe automation identity is missing or disabled")
+    if rotate and not await _upsert_internal_hmac_credential(db, row, now=utc_now_db(), rotate=True):
+        raise PluginBootstrapError("Could not rotate recipe automation credential")
+    if rotate:
+        await db.flush()
+    key_id = _internal_hmac_key_id(service_type)
+    credential = await internal_hmac_credential_for_key(db, key_id)
+    if credential is None or credential.service_plugin_id != row.id:
+        raise PluginBootstrapError("Recipe automation credential is unavailable")
+    return {"hmac_key_id": key_id, "hmac_secret": credential.secret}
 
 
 def _plugin_log_extra(plugin: ServicePluginManifest, **values: object) -> JSONObject:
@@ -479,6 +511,7 @@ async def _register_plugin_recipes(
             recipe.description = recipe_template.get("description")
             recipe.enabled = bool(recipe_template.get("enabled", True))
             recipe.clear_timeout_sec = recipe_template.get("clear_timeout_sec")
+            recipe.direct_execution = None
             recipe.deleted = False
             recipe.deleted_at = None
             recipe.updated_at = now
@@ -697,7 +730,10 @@ async def _register_internal_service_plugins(db: AsyncSession) -> JSONObject:
     created = 0
     updated = 0
     processed = 0
-    for service_type, run_interval_seconds, query_limit in _internal_plugin_defaults():
+    services = _internal_plugin_defaults() + [
+        (service_type, None, None) for service_type in get_settings().direct_recipe_clients
+    ]
+    for service_type, run_interval_seconds, query_limit in services:
         start = time.perf_counter()
         processed += 1
         logger.info(
@@ -739,6 +775,8 @@ async def _register_internal_service_plugins(db: AsyncSession) -> JSONObject:
             created += 1
             action = "created"
         else:
+            if service_type in get_settings().direct_recipe_clients and row.plugin_type != "internal_plugin":
+                raise PluginBootstrapError(f"Automation service type already in use: {service_type}")
             row.plugin_type = "internal_plugin"
             row.plugin_tier = "supported"
             row.plugin_log_key = service_type
@@ -1157,13 +1195,15 @@ async def bootstrap_service_identities(db: AsyncSession) -> JSONObject:
     processed = 0
     errors = 0
     async with db.begin():
-        for service_type, _interval, _query_limit in _internal_plugin_defaults():
+        service_types = [name for name, _, _ in _internal_plugin_defaults()]
+        service_types.extend(get_settings().direct_recipe_clients)
+        for service_type in service_types:
             processed += 1
             result = await db.execute(
                 select(ServicePlugin).where(ServicePlugin.service_type == service_type)
             )
             row = result.scalar_one_or_none()
-            if row is None:
+            if row is None or row.plugin_type != "internal_plugin":
                 errors += 1
                 raise PluginBootstrapError(
                     f"internal service plugin must exist before identity bootstrap: {service_type}"
