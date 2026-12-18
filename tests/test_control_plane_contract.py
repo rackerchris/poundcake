@@ -142,6 +142,7 @@ RBAC_ROLE_RESPONSIBILITY_CONTRACT = {
         ("POST", "/api/v1/suppressions"),
     },
     "admin": {
+        ("GET", "/api/v1/communications/activity"),
         ("PUT", "/api/v1/plugins/stackstorm/credentials"),
         ("GET", "/api/v1/orders/1/execution-history"),
         ("GET", "/api/v1/dishes/1/ingredients"),
@@ -457,6 +458,7 @@ def test_rich_runtime_detail_reads_are_service_only() -> None:
 
 def test_admin_can_read_execution_history_without_mutation_authority() -> None:
     admin_paths = {
+        "/api/v1/communications/activity",
         "/api/v1/orders/1/execution-history",
         "/api/v1/dishes/1/ingredients",
         "/api/v1/dishes/1/ingredient-history",
@@ -546,7 +548,6 @@ def test_ui_reporting_surfaces_use_status_routes() -> None:
         '"/api/v1/dishes?limit=100"',
         '"/api/v1/stats"',
         '"/api/v1/observability/activity?limit=10',
-        '"/api/v1/communications/activity?',
         '"/api/v1/suppressions?limit=8"',
         "/api/v1/scheduled-tasks?service_type=",
     }
@@ -565,6 +566,21 @@ def test_ui_reporting_surfaces_use_status_routes() -> None:
     }
     for fragment in required_fragments:
         assert fragment in app_source
+
+
+def test_ui_communication_provider_detail_is_admin_only() -> None:
+    app_source = Path("ui/src/App.tsx").read_text()
+    hook = app_source.split("function useCommunicationProviderDetails()", 1)[1]
+    hook = hook.split("function CommunicationProviderDetail", 1)[0]
+    assert app_source.count('"/api/v1/communications/activity?') == 1
+    assert '"/api/v1/communications/activity?limit=200"' in hook
+    assert 'hasRole(principal, "admin")' in hook
+    assert "enabled: canViewProviderDetails" in hook
+    assert "return canViewProviderDetails ? query.data : undefined" in hook
+    assert app_source.count('"/api/v1/communications/activity/status?limit=200"') == 2
+    assert ("GET", "/api/v1/communications/activity") in route_surface_keys(
+        RouteSurface.ADMIN_OBSERVABILITY
+    )
 
 
 def test_ui_plugin_connection_test_uses_only_saved_adapter_state() -> None:

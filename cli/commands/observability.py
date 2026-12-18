@@ -34,11 +34,11 @@ def observability() -> None:
 @click.option("--offset", type=int, default=0, show_default=True)
 @click.pass_context
 def activity(ctx: click.Context, activity_type: str | None, limit: int, offset: int) -> None:
-    """List detailed observability activity records."""
+    """List observability activity status."""
     client = get_client(ctx)
     output_format = get_output_format(ctx)
     try:
-        payload = client.list_observability_activity_records(
+        payload = client.list_observability_activity(
             activity_type=activity_type,
             limit=limit,
             offset=offset,

@@ -17,7 +17,7 @@ single-step Kubernetes mutations that do not need workflow orchestration.
 
 ## Requirements
 
-- Kubernetes API access from the PoundCake API and workers.
+- Kubernetes API access from the PoundCake API, where Expediter runs the adapter.
 - RBAC allowing only the Kubernetes resources required by enabled k8s
   ingredients. Read-only diagnostics require pod, event, workload, node,
   service, endpoint, PVC/PV, PDB, and HPA reads as configured. Remediation

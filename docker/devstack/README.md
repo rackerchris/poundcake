@@ -35,5 +35,5 @@ Set `REMOVE_VOLUMES=false` to keep the database volume:
 REMOVE_VOLUMES=false docker/devstack/destroy.sh
 ```
 
-The stack builds and starts MariaDB, PoundCake bootstrap, API, UI, Prep-Chef,
+The stack builds and starts MariaDB, PoundCake bootstrap, API, UI, Prep Chef, Expediter Runner,
 Dishwasher, and Timer with only the `dummy` service plugin enabled.

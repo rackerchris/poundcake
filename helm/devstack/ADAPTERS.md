@@ -11,11 +11,10 @@ config:
   enabledPlugins: k8s,git,github,prometheus,alertmanager,bakery,stackstorm,genestack_monitoring
 ```
 
-The production chart does not inject adapter URLs, usernames, passwords, bearer
-tokens, repository URLs, or kubeconfigs into PoundCake workloads. Those values
-belong to operator-managed adapter connection records and
-`adapter_credentials`, written only through the credential-manager
-boundary.
+Use operator-managed connection records for adapter settings and
+`adapter_credentials` for adapter secrets. The production chart also exposes
+connection defaults for supported integrations. See the
+[operator configuration reference](../../docs/OPERATOR.md#helm-wired-values).
 
 Local credentials required for full plugin exercise:
 
@@ -30,9 +29,10 @@ Local credentials required for full plugin exercise:
 | `stackstorm` | `stackstorm_api_key` | `default` | Required for StackStorm action/workflow execution. |
 | `genestack_monitoring` | n/a | n/a | Uses the GitHub and Prometheus helpers; no direct credential row. |
 
-Until the operator UI/API lands, do not seed these with Helm hooks or direct SQL
-fixtures. A missing credential should leave the relevant adapter failed or
-degraded instead of bypassing credential-manager.
+Set connection options through the Plugins UI or `cakectl plugins config`.
+Admins can set adapter credentials through the Plugins UI or
+`cakectl plugins credentials set`. The dedicated startup credential job handles
+supported bootstrap credentials such as Bakery monitor HMAC.
 
 For Helm devstack bootstrap, `helm/devstack/configure-github-adapter.sh`
 defaults to `allow_public_read=true` with an empty token so Genestack catalog
@@ -45,7 +45,8 @@ When `helm/devstack/configure-bakery-adapter.sh` is used, it also disables the
 active communication provider.
 
 For the current remote devstack integration, the Bakery adapter defaults to the
-explicit monitor identity `rackspace/kronos-poundcake` and region `ord`. Prefer
+plugin identity `rackspace/kronos-poundcake` and region `ord`. Set
+`BAKERY_MONITOR_ID` to the monitor identity used by the Bakery deployment. Prefer
 `BAKERY_BOOTSTRAP_HMAC_KEY_ID` and `BAKERY_BOOTSTRAP_HMAC_KEY` so the bakery
 plugin can register itself. Issued monitor HMAC env vars remain a recovery
 path. If Bakery minted the bootstrap credential for another monitor ID,

@@ -1,7 +1,9 @@
 # Tests
 
-This directory now contains the first-pass plugin contract tests for the
-PoundCake rewrite. The suite is intentionally small and dummy-focused.
+This directory contains unit, contract, API, CLI, and worker tests, along
+with opt-in database and deployment integration coverage. The
+[contract coverage map](../docs/CONTRACTS.md#contract-coverage-map) identifies
+the guardrails for each runtime boundary.
 
 ## Unit Tests
 
@@ -40,6 +42,8 @@ Focused regression command:
   tests/test_internal_hmac_auth.py \
   tests/test_plugin_credentials.py \
   tests/test_auth_integration.py \
+  tests/test_observability.py \
+  tests/test_cli_contract_parity.py \
   tests/test_control_plane_contract.py \
   tests/test_webhook_auth.py
 ```

@@ -1,36 +1,73 @@
 # API
 
-FastAPI service exposing PoundCake endpoints.
+FastAPI service exposing PoundCake's control-plane and reporting endpoints. See
+[Auth and RBAC](../docs/AUTH_RBAC.md) for route permissions and
+[the CLI reference](../docs/CLI.md) for authenticated command examples.
+The OpenAPI schema is available at `/openapi.json`. Debug mode also enables
+the interactive reference at `/docs` and `/redoc`.
 
-## Key Endpoints
+## Key endpoints
 
-- `/api/v1/webhook` - Alertmanager intake
-- `/api/v1/orders` - Orders list, detail, create, update, status, and timeline reads
-- `/api/v1/recipes` - Recipes CRUD
-- `/api/v1/service-registry/ingredients` - Read-only immutable plugin-provided ingredient templates
-- `/api/v1/internal/service-registry/ingredients/bulk` - Internal Dishwasher-owned ingredient registration
-- `/api/v1/dishes` - Dishes query and updates
-- `/api/v1/dishes/{dish_id}/ingredient-status` - Redacted dish ingredient status
-- `/api/v1/dishes/{dish_id}/ingredients` - Internal dish ingredient runtime records
-- `/api/v1/dishes/{dish_id}/ingredient-history` - Admin-readable full dish ingredient execution history
-- `/api/v1/orders/{order_id}/execution-history` - Admin-readable order execution history across dishes
-- `/api/v1/cook/orders/{order_id}` - Expand an order into a dish
-- `/api/v1/cook/dishes/{dish_id}/advance` - Advance ready dish ingredients
-- `/api/v1/expediter/execute/{dish_ingredient_id}` - Execute runner-owned plugin workload
-- `/api/v1/expediter/status/{service_type}/{service_exec_id}` - Poll plugin execution status
-- `/api/v1/expediter/cancel/{service_type}/{service_exec_id}` - Cancel plugin execution when supported
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/webhook` | Alertmanager intake |
+| `GET /api/v1/orders/status`, `GET /api/v1/orders/{order_id}/status`, `GET /api/v1/orders/{order_id}/timeline` | Reader order reporting |
+| `GET /api/v1/dishes/status`, `GET /api/v1/dishes/{dish_id}/ingredient-status` | Reader dish and step reporting |
+| `GET /api/v1/recipes/status`, `GET /api/v1/recipes/{recipe_id}/status` | Reader recipe reporting |
+| `/api/v1/recipes/`, `/api/v1/recipes/{recipe_id}` | Operator recipe definitions and configuration |
+| `GET /api/v1/service-registry/ingredients/status`, `GET /api/v1/service-registry/ingredients` | Reader capability status and operator ingredient templates |
+| `GET /api/v1/dishes/{dish_id}/ingredient-history`, `GET /api/v1/orders/{order_id}/execution-history` | Admin execution history |
+| `GET /api/v1/dishes/{dish_id}/ingredients` | Legacy admin execution-history alias |
+| `GET /api/v1/health/status` | Reader health reporting |
 
-## Execution
+Automation clients submit to `POST /api/v1/recipes/{recipe_id}/runs` and poll
+`GET /api/v1/recipes/{recipe_id}/runs/{order_id}`. See
+[Direct recipe execution](../docs/DIRECT_RECIPE_EXECUTION.md) for signing,
+recipe grants, input validation, and idempotency.
 
-Cook dispatches ready `dish_ingredients` through the internal Expediter gateway. The first dispatch path is internal to Cook and records an `expediter-runner` receipt; the public Expediter routes execute runner-owned work, poll provider receipts, and cancel provider work when supported. Dishwasher registers plugin capability templates through `/api/v1/internal/service-registry/ingredients/bulk`, while humans read immutable definitions from `/api/v1/service-registry/ingredients`; recipe ingredients select an ingredient plus any operation/payload overrides. Timer reconciles in-flight work through the `dish-ingredients` claim/release/reconcile routes, reads dish runtime records, advances dishes, and uses Expediter status/cancel routes for provider receipts.
+## Communications and observability activity
 
-## Environment
+| Endpoint | Minimum human role | Response |
+| --- | --- | --- |
+| `GET /api/v1/communications/activity/status` | Reader | Communication ID, internal reference, channel, destination, lifecycle and remote state, and update time |
+| `GET /api/v1/communications/activity` | Admin | The status fields plus ticket ID, provider reference ID, operation ID, writable and reopenable flags, and sanitized delivery error when available. Provider detail for direct recipe orders remains redacted. |
+| `GET /api/v1/observability/activity/status` | Reader | Activity feed with communication status, destination summaries, and links to related incidents or suppressions |
+| `GET /api/v1/observability/activity` | Reader | Compatibility activity feed. Communication metadata contains only the internal reference type and ID. |
 
-```bash
-DATABASE_URL=mysql+pymysql://user:pass@poundcake-mariadb:3306/poundcake
-POUNDCAKE_AUTH_DEV_USERNAME=admin
-POUNDCAKE_AUTH_DEV_PASSWORD=change-me
-POUNDCAKE_PLUGIN_CREDENTIAL_ENCRYPTION_KEY=plugin-credential-key
-```
+Use the status endpoints for reader-facing clients. Both Communications
+endpoints accept `status`, `channel`, `limit` (default 100, maximum 1,000),
+and `offset` (default 0). Both observability feeds accept `type`,
+`order_scope`, `order_type`, `exclude_plugin_health_checks`, `limit`
+(default 50, maximum 250), and `offset` (default 0).
 
-When auth is enabled, most API endpoints require authentication. Public paths are `/`, `/metrics`, `/livez`, `/readyz`, debug docs/OpenAPI paths when enabled, `/api/v1/webhook`, and auth login/OIDC/device-flow paths. The `/api/v1/live`, `/api/v1/ready`, `/api/v1/health`, and `/api/v1/health/status` routes remain under the API auth dependency. Internal services must send PoundCake HMAC-signed requests that resolve to registered and enabled `service_plugins` rows; raw `X-Auth-Token` and Bearer service-token requests are not accepted as internal service identities.
+## Internal execution
+
+Prep Chef reads the raw order queue and calls
+`POST /api/v1/cook/orders/{order_id}`. Cook plans and creates the dish
+ingredients and records dispatch receipts for Expediter Runner. The runner
+claims the pending rows and calls
+`POST /api/v1/expediter/execute/{dish_ingredient_id}` to run provider work.
+
+Timer claims in-flight rows and reconciles the results. It polls via
+`GET /api/v1/expediter/status/{service_type}/{service_exec_id}` and, if
+supported, cancels via
+`POST /api/v1/expediter/cancel/{service_type}/{service_exec_id}`. Timer
+and the runner can ask Cook to advance the dish through
+`POST /api/v1/cook/dishes/{dish_id}/advance`.
+
+Dishwasher registers plugin capability templates through
+`POST /api/v1/internal/service-registry/ingredients/bulk`.
+
+## Environment and authentication
+
+The API runtime uses `POUNDCAKE_DATABASE_URL` for application data and
+`POUNDCAKE_AUTH_VERIFIER_DATABASE_URL` for internal HMAC verification.
+See the [database guide](../docs/DATABASE.md) for startup jobs and database
+principals and the [operator guide](../docs/OPERATOR.md) for Helm configuration
+and secret wiring.
+
+The public application paths include `/`, `/metrics`, `/livez`, `/readyz`, webhook
+intake, and login, OIDC, and device-flow entrypoints. The versioned `/api/v1/live`,
+`/api/v1/ready`, `/api/v1/health`, and `/api/v1/health/status` routes remain under
+API authentication. Scoped internal routes require PoundCake HMAC-signed
+requests from registered and enabled service identities.

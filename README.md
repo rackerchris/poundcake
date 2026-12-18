@@ -6,10 +6,13 @@ remote Bakery deployment.
 
 ## Architecture
 
-- PoundCake API, workers, UI, and StackStorm stay in this repo.
+- This repository contains the PoundCake API, workers, UI, and StackStorm integration content. The [StackStorm runtime](https://github.com/rackerlabs/poundcake-stackstorm) is deployed separately.
 - Bakery now lives in its own repo: [rackerlabs/bakery](https://github.com/rackerlabs/bakery).
 - PoundCake talks to Bakery through the `bakery` service plugin, its
   adapter-owned configuration contract, and its monitor HMAC credential.
+
+See the [API reference](api/README.md), [architecture](docs/ARCHITECTURE.md), and
+[operator guide](docs/OPERATOR.md) for the control plane and deployment.
 
 ## Local Validation
 

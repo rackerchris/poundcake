@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
+from httpx import ASGITransport, AsyncClient
 from starlette.requests import Request
 
 from api.api.auth import (
@@ -22,6 +23,8 @@ from api.services.auth_service import (
     get_session_store,
 )
 from api.core.config import get_settings
+from api.core.database import get_db
+from api.main import app
 
 
 @pytest.fixture(autouse=True)
@@ -124,6 +127,57 @@ def _human_context(role: str) -> AuthContext:
         is_superuser=False,
         permissions=[],
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "status_code", "detail_code"),
+    [
+        (None, 401, 401),
+        ("reader", 200, 403),
+        ("operator", 200, 403),
+        ("admin", 200, 200),
+        ("service", 403, 403),
+    ],
+)
+async def test_communication_activity_access(
+    monkeypatch: pytest.MonkeyPatch, role: str | None, status_code: int, detail_code: int
+) -> None:
+    context = _human_context(role) if role and role != "service" else None
+    service = None
+    if role == "service":
+        service = AuthContext(
+            provider="local",
+            subject_id="timer",
+            username="timer",
+            display_name="Timer",
+            groups=[],
+            role="service",
+            principal_type="service",
+            is_superuser=False,
+            permissions=[],
+            service_type="timer",
+            plugin_type="internal_plugin",
+            credential_scope="poundcake_control_plane",
+        )
+    db = _mock_db()
+    db.execute.return_value.all.return_value = []
+    monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+    monkeypatch.setattr("api.api.auth._internal_hmac_context", AsyncMock(return_value=service))
+    monkeypatch.setattr(
+        "api.api.auth.rehydrate_session_context", AsyncMock(return_value=(context, None))
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        status = await client.get("/api/v1/communications/activity/status")
+        detail = await client.get("/api/v1/communications/activity")
+
+    assert status.status_code == status_code
+    assert detail.status_code == detail_code
+    if role == "service":
+        assert "service role (timer) cannot access" in status.text
+        assert "service role (timer) cannot access" in detail.text
+    assert db.execute.await_count == (status_code == 200) + (detail_code == 200)
 
 
 @pytest.mark.asyncio

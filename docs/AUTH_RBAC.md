@@ -163,9 +163,10 @@ The application health routes `/api/v1/live`, `/api/v1/ready`, and `/api/v1/heal
 | `/api/v1/auth/principals`, `/api/v1/auth/bindings` | admin | admin |
 | `/api/v1/plugins` summary and stored health | reader | operator for runtime knobs |
 | `/api/v1/plugins/{service_type}/configuration`, direct connection test | operator | operator |
-| `/api/v1/plugins/{service_type}/credentials`, direct content sync | admin | admin |
+| `/api/v1/plugins/{service_type}/credentials` | n/a | admin |
 | `/api/v1/service-registry/ingredients/status` | reader | n/a |
-| `/api/v1/service-registry` plugin-owned definition detail | operator/admin read-only during conversion | scoped Dishwasher only for writes |
+| `/api/v1/service-registry/ingredients` plugin-owned definitions | operator; scoped Dishwasher | n/a |
+| `/api/v1/plugins/genestack_monitoring/sync-content`, `/api/v1/plugins/genestack_monitoring/export-alert-updates` | n/a | operator |
 | `/api/v1/recipes/status`, recipe ingredient status | reader | n/a |
 | `/api/v1/recipes` operator-authored definition detail | operator | operator; scoped Dishwasher |
 | `/api/v1/scheduled-tasks/status`, run-now | reader for status | operator for run-now; service-only due claim |
@@ -176,15 +177,15 @@ The application health routes `/api/v1/live`, `/api/v1/ready`, and `/api/v1/heal
 | `/api/v1/orders` runtime detail | service; scoped Prep Chef | service; scoped Dishwasher |
 | `/api/v1/orders/{id}/execution-history` | admin | n/a |
 | `/api/v1/dishes/status`, dish ingredient status | reader | n/a |
-| `/api/v1/dishes` runtime detail | service; scoped Timer where applicable; admin for execution-history reads | service |
-| `/api/v1/scheduled-tasks/status` | reader | n/a |
+| `/api/v1/dishes` raw runtime list | service | n/a |
+| `/api/v1/dishes/{dish_id}/ingredient-history`, legacy `/api/v1/dishes/{dish_id}/ingredients` | admin | n/a |
 | `/api/v1/scheduled-tasks` full detail | admin; scoped Dishwasher | operator for enabled/interval only; admin/scoped Dishwasher for full payload |
 | `/api/v1/scheduled-tasks/due` | scoped Dishwasher | n/a |
-| `/api/v1/cook/*` | reader | service; scoped Prep Chef, Execution Runner, or Timer depending on route |
-| `/api/v1/dish-ingredients/*` runtime routes | service; scoped Timer or Execution Runner | service; scoped Timer or Execution Runner |
+| `/api/v1/cook/*` | reader | service; scoped Prep Chef, Expediter Runner, or Timer depending on route |
+| `/api/v1/dish-ingredients/*` runtime routes | service; scoped Timer or Expediter Runner | service; scoped Timer or Expediter Runner |
 | `/api/v1/expediter/status/*` | service; scoped Timer | n/a |
 | `/api/v1/expediter/cancel/*` | n/a | service; scoped Timer |
-| `/api/v1/expediter/execute/*` | n/a | service; scoped Execution Runner |
+| `/api/v1/expediter/execute/*` | n/a | service; scoped Expediter Runner |
 | default GET routes | reader | n/a |
 | default non-GET routes | n/a | admin |
 
@@ -196,7 +197,7 @@ The UI exposes RBAC policy management at `/config/access` as the `RBAC` configur
 |---|---|---|
 | `reader` | Redacted status, health, timelines, plugin summaries, and reporting activity. | Raw runtime payloads, credentials, provider IDs, claim metadata, or configuration writes. |
 | `operator` | Recipes, suppressions, non-secret adapter configuration, plugin enabled/cadence/query-limit tuning, health-check cadence, and scheduled-task enabled/interval changes. | Kubeconfigs, usernames, passwords, bearer tokens, plugin credential writes, ingredient template writes, scheduled-task payloads, raw order/dish detail, or RBAC bindings. |
-| `admin` | RBAC, adapter credentials, global communications policy, read-only ingredient template inspection during conversion, full scheduled-task payload definitions, redacted runtime execution history, and destructive repo/import-clear workflows. | Internal service claim/reconcile/update authority, service-registry mutation, or unredacted credentials/secrets. |
+| `admin` | RBAC, adapter credentials, global communications policy, full scheduled-task payload definitions, redacted runtime execution history, and destructive repo/import-clear workflows. | Internal service claim/reconcile/update authority, service-registry mutation, or unredacted credentials/secrets. |
 | `service` | Scoped internal workflow execution, raw order/dish/dish-ingredient runtime records, Cook/Timer/Dishwasher/Expediter routes, and service-owned order mutation. | Human configuration surfaces outside its explicit service route policy. |
 
 ## Reporting And Detail Route Split
@@ -205,18 +206,26 @@ Control-plane routes are classified by payload sensitivity:
 
 - `public`: unauthenticated probes, docs/static, public auth entrypoints, and webhook ingress with route-level bearer validation.
 - `reporting/status`: redacted list and drilldown views for operators and readers.
-- `configuration/editor`: desired-state detail reads and writes. Operators own recipes, safe runtime tuning, and non-secret adapter configuration. Admins own adapter credentials, RBAC, read-only plugin-owned ingredient template inspection during conversion, and scheduled task payload definitions.
-- `admin/observability`: full dish ingredient execution history for incident/debug review. This is read-only, preserves internal service mutation boundaries, and redacts obvious secret-bearing nested keys from payload/result JSON.
+- `configuration/editor`: desired-state detail reads and writes. Operators own recipes, safe runtime tuning, and non-secret adapter configuration, and can inspect plugin-owned ingredient templates. Admins own adapter credentials, RBAC, and scheduled task payload definitions.
+- `admin/observability`: read-only dish ingredient execution history and communication provider detail for incident review. These routes preserve internal service mutation boundaries and redact secrets from execution history and delivery error text.
 - `internal/runtime`: service-only observed-state detail, raw workflow rows, link-table internals, claims, reconciliation, Expediter status/cancel, and service-owned order mutation.
 
 Reporting/status routes must not expose raw alert labels or annotations, credential material, provider execution IDs, claim metadata, raw service payloads, expected outcomes, actual outcomes, or provider error payloads. UI operator reads should consume status routes for observed/runtime state. Desired-state definition routes are split by ownership: operators author recipes and tune cadence/limits, operators manage non-secret adapter connection settings, plugins declare ingredient templates, Dishwasher registers them through the internal service boundary, and admins own credential/RBAC trust boundaries. Observed-state runtime mutation, claims, and reconciliation remain service-only; admins may read redacted execution history for audit and debugging.
 
-Service-registry mutation is a scoped internal Dishwasher/bootstrap surface, not
-a human UI authoring surface. Human readers may use
-`/api/v1/service-registry/ingredients/status` and, during the conversion,
-admin/operator read-only detail views for debugging. The target API shape is to
-move raw ingredient registration off the human-facing route contract and onto an
-internal service URL/schema that omits lifecycle fields such as `is_active`.
+| GET route | Minimum human role | Communication activity fields |
+|---|---|---|
+| `/api/v1/communications/activity/status` | `reader` | Route, incident reference, delivery state, and update time |
+| `/api/v1/communications/activity` | `admin` | Status fields plus ticket, provider reference, operation ID, and sanitized delivery error when available |
+| `/api/v1/observability/activity/status` | `reader` | Communication status, destination summary, and a link to the incident or suppression |
+| `/api/v1/observability/activity` | `reader` | The status feed fields plus internal incident or suppression reference metadata |
+
+Internal service identities have no access to these activity routes.
+
+Dishwasher registers ingredient templates through
+`POST /api/v1/internal/service-registry/ingredients/bulk`. Its request schema
+omits server-owned lifecycle fields such as `is_active`. Readers use
+`/api/v1/service-registry/ingredients/status`. Operators and admins can also
+read the immutable definitions.
 
 Plugin registry routes are read-only views over persisted PoundCake state.
 `GET /api/v1/plugins` and `GET /api/v1/plugins/{service_type}/health` must not
@@ -224,9 +233,9 @@ call plugin adapters or live providers. If operators need an active health probe
 model it as a plugin-owned health-check ingredient/order so execution, RBAC, and
 adapter responses stay inside the service plugin workflow boundary.
 
-Plugin bootstrap hooks are limited to local registration/credential seeding and
-their own helper capabilities. Hooks must not use other plugins' helpers to pull
-or push external provider state during application bootstrap. External catalog
+Plugin bootstrap hooks are limited to metadata-safe checks using their own
+helper capabilities. Dedicated startup jobs own plugin registration, service
+identities, and credential provisioning. External catalog
 sync, repository writes, Kubernetes reconciliation, and similar provider work
 must run through service-execution ingredients/orders or through explicit
 cluster bootstrap tooling outside the PoundCake runtime.
@@ -276,9 +285,9 @@ Allowed service routes:
 | Service | Allowed routes |
 |---|---|
 | `prep-chef` | `GET /api/v1/orders`, `POST /api/v1/cook/orders/{order_id}`, `GET /api/v1/plugins/prep-chef` |
-| `execution-runner` | `GET /api/v1/dish-ingredients/execution-pending`, `POST /api/v1/dish-ingredients/{id}/execution-claim`, `POST /api/v1/dish-ingredients/{id}/execution-release`, `POST /api/v1/dish-ingredients/{id}/reconcile`, `POST /api/v1/expediter/execute/{dish_ingredient_id}`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/execution-runner` |
-| `timer` | `GET /api/v1/dish-ingredients/in-flight`, `GET /api/v1/dish-ingredients/cancel-requested`, `GET /api/v1/dishes/{dish_id}/ingredients`, `POST /api/v1/dish-ingredients/{id}/poll-claim`, `POST /api/v1/dish-ingredients/{id}/poll-release`, `POST /api/v1/dish-ingredients/{id}/reconcile`, `GET /api/v1/expediter/status/*`, `POST /api/v1/expediter/cancel/*`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/timer` |
-| `dishwasher` | `GET /api/v1/plugins`, `GET /api/v1/plugins/dishwasher`, `GET/POST/PATCH /api/v1/service-registry*`, `GET/POST/PUT/PATCH /api/v1/recipes*` except automation run routes, `GET/POST/PATCH /api/v1/scheduled-tasks*`, `POST /api/v1/orders` |
+| `expediter-runner` | `GET /api/v1/dish-ingredients/execution-pending`, `POST /api/v1/dish-ingredients/{id}/execution-claim`, `POST /api/v1/dish-ingredients/{id}/execution-release`, `POST /api/v1/dish-ingredients/{id}/execution-reconcile`, `POST /api/v1/expediter/execute/{dish_ingredient_id}`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/expediter-runner` |
+| `timer` | `GET /api/v1/dish-ingredients/in-flight`, `GET /api/v1/dish-ingredients/cancel-requested`, `GET /api/v1/dish-ingredients/advance-ready`, `GET /api/v1/dishes/{dish_id}/ingredient-status`, `POST /api/v1/suppressions/run-lifecycle`, `POST /api/v1/dish-ingredients/{id}/poll-claim`, `POST /api/v1/dish-ingredients/{id}/poll-release`, `POST /api/v1/dish-ingredients/{id}/reconcile`, `GET /api/v1/expediter/status/*`, `POST /api/v1/expediter/cancel/*`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/timer` |
+| `dishwasher` | `GET /api/v1/plugins`, `GET /api/v1/plugins/dishwasher`, `GET /api/v1/service-registry/*`, `POST /api/v1/internal/service-registry/ingredients/bulk`, `GET/PUT /api/v1/communications/policy`, `GET/POST/PUT/PATCH /api/v1/recipes*` except automation run routes, `GET/POST/PATCH /api/v1/scheduled-tasks*` except run-now, `POST /api/v1/orders` |
 | `credential-manager` | `GET /api/v1/plugins`, `GET /api/v1/plugins/credential-manager` |
 | Configured `recipe-automation-*` | `POST /api/v1/recipes/{recipe_id}/runs` with a recipe grant for new runs, `GET /api/v1/recipes/{recipe_id}/runs/{order_id}` for owned runs |
 
@@ -313,7 +322,7 @@ These routes are service-only in normal operation:
 - non-GET `/api/v1/dishes`
 - non-GET `/api/v1/cook/*`
 - `GET /api/v1/scheduled-tasks/due`
-- Timer and Execution Runner runtime routes under `/api/v1/dish-ingredients/*`
+- Timer and Expediter Runner runtime routes under `/api/v1/dish-ingredients/*`
 - `POST /api/v1/expediter/execute/*`
 - `POST /api/v1/expediter/cancel/*`
 

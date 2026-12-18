@@ -68,7 +68,10 @@ STATUS_RESULT_MAX_LIST_ITEMS = 20
 STATUS_RESULT_MAX_STRING_LENGTH = 1_000
 STATUS_RESULT_SUMMARY_KEYS = ("summary", "event_summary")
 SENSITIVE_STATUS_TEXT_PATTERNS = tuple(
-    re.compile(rf"(?i)\b({re.escape(fragment)})\b\s*[:=]\s*([^\s,;]+)")
+    re.compile(
+        rf"""(?i)\b({re.escape(fragment)})\b["']?\s*[:=]\s*"""
+        r"""(?:Bearer\s+|Basic\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)"""
+    )
     for fragment in SENSITIVE_RUNTIME_KEY_FRAGMENTS
 )
 
@@ -351,10 +354,9 @@ def _truncate_status_string(value: str) -> str:
 
 
 def _sanitize_status_string(value: str) -> str:
-    sanitized = _truncate_status_string(value)
     for pattern in SENSITIVE_STATUS_TEXT_PATTERNS:
-        sanitized = pattern.sub(lambda match: f"{match.group(1)}=[redacted]", sanitized)
-    return sanitized
+        value = pattern.sub(lambda match: f"{match.group(1)}=[redacted]", value)
+    return _truncate_status_string(value)
 
 
 def _sanitize_status_value(value: Any, *, depth: int = 0) -> Any:

@@ -13,9 +13,8 @@ For plugin support tiers and per-plugin requirements, see
 
 ## Supported Deployment Model
 
-- PoundCake deploys API, UI, workers, StackStorm, and supporting infrastructure.
-- Bakery is not rendered as an in-cluster PoundCake subcomponent.
-- Remote Bakery communication is configured through the plugin configuration and credential contracts.
+- The PoundCake chart deploys the API, UI, workers, and supporting infrastructure. StackStorm is a separate Helm release.
+- Configure remote Bakery through the plugin configuration and credential contracts.
 - Runtime configuration belongs in Helm values files or operator-owned plugin configuration records, depending on the subsystem.
 - Sensitive material belongs in Kubernetes secrets, Auth Service configuration,
   Service Identity Manager rows, or Credential Manager-owned adapter credential
@@ -132,15 +131,18 @@ defaults unless you inject the variable.
 | Suppression lifecycle | `POUNDCAKE_SUPPRESSION_LIFECYCLE_ENABLED`, `POUNDCAKE_SUPPRESSION_LIFECYCLE_BATCH_LIMIT` | `true`, `25` |
 | Watchdog heartbeat | `POUNDCAKE_WATCHDOG_HEARTBEAT_ENABLED`, `POUNDCAKE_WATCHDOG_HEARTBEAT_MISSING_THRESHOLD_SECONDS`, `POUNDCAKE_WATCHDOG_HEARTBEAT_CHECK_INTERVAL_SECONDS` | `true`, `300`, `30` |
 | Bakery monitor heartbeat | `POUNDCAKE_BAKERY_MONITOR_HEARTBEAT_ENABLED`, `POUNDCAKE_BAKERY_MONITOR_HEARTBEAT_INTERVAL_SECONDS` | `true`, `30` |
-| Incident reconciliation | `POUNDCAKE_INCIDENT_RECONCILE_ENABLED`, `POUNDCAKE_INCIDENT_RECONCILE_INTERVAL_SECONDS`, `POUNDCAKE_INCIDENT_RECONCILE_LIMIT` | `true`, `60`, `25` |
-| Release update check | `POUNDCAKE_RELEASE_UPDATE_ENABLED`, `POUNDCAKE_RELEASE_UPDATE_CHECK_INTERVAL_SECONDS`, `POUNDCAKE_RELEASE_UPDATE_OCI_REPOSITORY`, `POUNDCAKE_RELEASE_UPDATE_INCLUDE_PRERELEASES` | `true`, `21600`, `oci://ghcr.io/rackerlabs/charts/poundcake`, `false` |
+| Incident reconciliation | `POUNDCAKE_INCIDENT_RECONCILE_ENABLED`, `POUNDCAKE_INCIDENT_RECONCILE_LIMIT` | `true`, `25` |
+| Release update check | `POUNDCAKE_RELEASE_UPDATE_ENABLED`, `POUNDCAKE_RELEASE_UPDATE_OCI_REPOSITORY`, `POUNDCAKE_RELEASE_UPDATE_INCLUDE_PRERELEASES` | `true`, `oci://ghcr.io/rackerlabs/charts/poundcake`, `false` |
 | Metrics | `POUNDCAKE_METRICS_ENABLED` | `true` |
 | Prometheus reload | `POUNDCAKE_PROMETHEUS_RELOAD_ENABLED`, `POUNDCAKE_PROMETHEUS_RELOAD_URL` | `true`, `""` |
-| Prometheus CRDs | `POUNDCAKE_PROMETHEUS_USE_CRDS`, `POUNDCAKE_PROMETHEUS_CRD_NAMESPACE` | `true`, `prometheus` |
+| Prometheus CRDs | `POUNDCAKE_PROMETHEUS_USE_CRDS` | `true` |
 | Local kubeconfig | `POUNDCAKE_K8S_ALLOW_LOCAL_KUBECONFIG` | `false` |
-| RBAC enforcement | `POUNDCAKE_AUTH_RBAC_ENABLED` | `true` |
 | Secure cookie | `POUNDCAKE_FORCE_SECURE_COOKIE` | `true` |
 | Fallback recipe | `POUNDCAKE_CATCH_ALL_RECIPE_NAME` | `fallback-recipe` |
+
+Use the scheduled task controls to set the cadence of `incident-reconcile:bakery`
+and `check-release-updates`. Their manifest defaults are 60 seconds and six
+hours respectively.
 
 Git plugin values can be set in Helm as `git.*`. When `git.repoUrl` or
 `git.existingSecret` is set, the chart emits `POUNDCAKE_GIT_*` for the
@@ -160,15 +162,6 @@ UI or credentials API overrides these:
 | `POUNDCAKE_GIT_USER_NAME` | `PoundCake` |
 | `POUNDCAKE_GIT_USER_EMAIL` | `poundcake@localhost` |
 | `POUNDCAKE_GIT_PROVIDER` | `github` |
-
-### Legacy values keys
-
-`config.metricsEnabled`, `config.defaultTimeout`, `config.maxConcurrentRemediations`,
-`suppressions.*`, `mappings.*`, and `bootstrap.*` (including `remoteSyncEnabled`,
-`rulesRepoUrl`, and `rulesPath`) remain in `helm/values.yaml` for compatibility
-but are not consumed by the chart templates. Do not rely on them; use the
-Helm-wired or env-only settings above. The restored `git.*` block *is*
-consumed when `repoUrl` or `existingSecret` is set.
 
 ## Bakery Credential
 
@@ -272,13 +265,13 @@ If the shared directories are owned by a non-default group, set `stackstormPodSe
 
 For local development, the `helm/devstack/` scripts manage a kind cluster with
 PoundCake, Prometheus/Alertmanager, and StackStorm. See
-[`helm/devstack/README.md`](helm/devstack/README.md) for full reference.
+[`helm/devstack/README.md`](../helm/devstack/README.md) for full reference.
 
 ### Full Devstack (Build, Deploy, Test)
 
 ```bash
 # Tear down any existing devstack
-helm/devstack/destroy.sh DELETE_CLUSTER=true
+DELETE_CLUSTER=true helm/devstack/destroy.sh
 
 # Build images, create cluster, and deploy everything
 helm/devstack/create.sh --build-images --all
@@ -336,7 +329,7 @@ Prometheus at `http://127.0.0.1:9090`, and Alertmanager at
 helm/devstack/destroy.sh
 
 # Uninstall everything including the kind cluster
-helm/devstack/destroy.sh DELETE_CLUSTER=true
+DELETE_CLUSTER=true helm/devstack/destroy.sh
 ```
 
 ## Verify
@@ -348,20 +341,20 @@ kubectl -n poundcake rollout status deploy/poundcake-api --timeout=300s
 kubectl -n poundcake rollout status deploy/poundcake-ui --timeout=300s
 ```
 
-Confirm rendered values and Bakery plugin state:
+Check Bakery connection settings with an authenticated operator session.
 
 ```bash
 helm get values poundcake -n poundcake -o yaml
-curl -fsS https://poundcake.example.com/api/v1/plugins/bakery/configuration
+cakectl --url https://poundcake.example.com plugins config show bakery
 ```
 
-Check PoundCake health and plugins:
+Check PoundCake health, plugins, and scheduled tasks with a reader session.
 
 ```bash
-curl -fsS https://poundcake.example.com/api/v1/health
-curl -fsS https://poundcake.example.com/api/v1/plugins
-curl -fsS https://poundcake.example.com/api/v1/plugins/bakery/health
-curl -fsS https://poundcake.example.com/api/v1/scheduled-tasks
+cakectl --url https://poundcake.example.com health-status
+cakectl --url https://poundcake.example.com plugins list
+cakectl --url https://poundcake.example.com plugins health bakery
+cakectl --url https://poundcake.example.com scheduled-tasks status
 ```
 
 Expected Bakery signals:

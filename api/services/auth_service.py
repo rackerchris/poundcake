@@ -1665,6 +1665,8 @@ def _admin_execution_history_path(path: str, method: str) -> bool:
     """Return True for admin-readable runtime evidence without mutation authority."""
     if method != "GET":
         return False
+    if path == "/api/v1/communications/activity":
+        return True
     if path.startswith("/api/v1/dishes/") and (
         path.endswith("/ingredients") or path.endswith("/ingredient-history")
     ):

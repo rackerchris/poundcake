@@ -71,6 +71,7 @@ import type {
   DishIngredientStatusRecord,
   DishStatusRecord,
   HealthResponse,
+  CommunicationActivityRecord,
   CommunicationActivityStatusRecord,
   IncidentTimelineEvent,
   IncidentTimelineOrderRecord,
@@ -96,6 +97,7 @@ import {
   authRoleBindingRecordArraySchema,
   authRoleBindingRecordSchema,
   authRoleBindingUpdateRequestSchema,
+  communicationActivityRecordArraySchema,
   communicationActivityStatusRecordArraySchema,
   communicationPolicyRecordSchema,
   communicationPolicyUpdateRequestSchema,
@@ -2405,6 +2407,7 @@ function IncidentDetail({
   const navigate = useNavigate();
   const principal = usePrincipal();
   const canEditSuppressions = canManageSuppressions(principal);
+  const providerDetails = useCommunicationProviderDetails();
   const commsQuery = useQuery({
     queryKey: ["incident-communications", order.id],
     queryFn: () =>
@@ -2519,6 +2522,7 @@ function IncidentDetail({
             <CommunicationRouteSection
               emptyMessage="No ticketing routes are tracked for this incident."
               highlightedCommunicationId={highlightedCommunicationId}
+              providerDetails={providerDetails}
               routes={ticketRoutes}
               subtitle="These routes can keep the incident open until the external ticket is closed."
               title="Ticketing routes"
@@ -2526,6 +2530,7 @@ function IncidentDetail({
             <CommunicationRouteSection
               emptyMessage="No chat or notification routes are tracked for this incident."
               highlightedCommunicationId={highlightedCommunicationId}
+              providerDetails={providerDetails}
               routes={notificationRoutes}
               subtitle="These routes are tracked for delivery history and debugging, but they do not block incident completion."
               title="Chat / notification routes"
@@ -2626,6 +2631,7 @@ function CommunicationRoutesPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const deferredSearch = useDeferredValue(search);
 
+  const providerDetails = useCommunicationProviderDetails();
   const query = useQuery({
     queryKey: ["communications-activity"],
     queryFn: () =>
@@ -2748,6 +2754,7 @@ function CommunicationRoutesPage() {
                 <DetailRow label="Remote state" value={selected.remote_state || "-"} />
                 <DetailRow label="Last update" value={formatLongDate(selected.updated_at)} />
               </DetailList>
+              <CommunicationProviderDetail detail={providerDetails?.get(selected.communication_id)} />
             </div>
           ) : (
             <EmptyState message="Select a communication record to inspect it." />
@@ -7389,16 +7396,44 @@ function incidentVisibleLabelEntries(order: IncidentTimelineOrderRecord): Array<
   return entries;
 }
 
+function useCommunicationProviderDetails() {
+  const principal = usePrincipal();
+  const canViewProviderDetails = hasRole(principal, "admin");
+  const query = useQuery({
+    queryKey: ["communication-provider-details", principal.provider, principal.principal_id, principal.username],
+    enabled: canViewProviderDetails,
+    queryFn: () =>
+      apiGet("/api/v1/communications/activity?limit=200", communicationActivityRecordArraySchema),
+    select: (rows) => new Map(rows.map((row) => [row.communication_id, row])),
+  });
+  return canViewProviderDetails ? query.data : undefined;
+}
+
+function CommunicationProviderDetail({ detail }: { detail?: CommunicationActivityRecord }) {
+  if (!detail) {
+    return null;
+  }
+  const fields = [
+    { label: "Ticket ID", value: detail.ticket_id },
+    { label: "Provider reference", value: detail.provider_reference_id },
+    { label: "Operation ID", value: detail.operation_id },
+    { label: "Last delivery error", value: detail.last_error },
+  ];
+  return fields.map(({ label, value }) => value ? <KeyValue key={label} label={label} value={value} /> : null);
+}
+
 function CommunicationRouteSection({
   title,
   subtitle,
   routes,
+  providerDetails,
   highlightedCommunicationId,
   emptyMessage,
 }: {
   title: string;
   subtitle: string;
   routes: CommunicationActivityStatusRecord[];
+  providerDetails?: Map<string, CommunicationActivityRecord>;
   highlightedCommunicationId?: string;
   emptyMessage: string;
 }) {
@@ -7428,6 +7463,7 @@ function CommunicationRouteSection({
               </div>
               <KeyValue label="Destination" value={route.destination || route.channel} />
               <KeyValue label="Last update" value={formatLongDate(route.updated_at)} />
+              <CommunicationProviderDetail detail={providerDetails?.get(route.communication_id)} />
             </div>
           ))}
         </div>

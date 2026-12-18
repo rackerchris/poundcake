@@ -109,15 +109,14 @@ bakery:
 Use the Core account Bakery should ticket against. Do not put that value in
 plugin configuration, the Plugins UI, or `cakectl plugins config`.
 
-Install or upgrade PoundCake, then restart the API if the Secret was applied
-after the first install:
+After applying the Secret and values, install or upgrade PoundCake to run the
+`poundcake-bootstrap-adapter-credentials` Helm job.
 
 ```bash
 ./install/install-poundcake-helm.sh
-kubectl -n <poundcake-namespace> rollout restart deploy/poundcake-api
 ```
 
-On startup the bakery plugin:
+During credential bootstrap the Bakery plugin:
 
 1. reads `POUNDCAKE_BAKERY_BOOTSTRAP_HMAC_KEY_ID` / `POUNDCAKE_BAKERY_BOOTSTRAP_HMAC_KEY`
 2. signs `POST /api/v1/monitors/register` with that bootstrap HMAC
@@ -176,28 +175,24 @@ against the saved adapter state.
 ## Verify
 
 ```bash
-kubectl -n <poundcake-namespace> exec deploy/poundcake-api -- printenv | grep '^POUNDCAKE_BAKERY_'
+cakectl --url https://poundcake.example.com plugins config show bakery
 cakectl --url https://poundcake.example.com plugins show bakery
 cakectl --url https://poundcake.example.com plugins health bakery
 ```
 
-Expected runtime shape:
+With an operator session, check that the connection URL and monitor identity
+match the Helm configuration and that `credential_configured` is true.
 
-- `POUNDCAKE_BAKERY_ENABLED=true`
-- `POUNDCAKE_BAKERY_BASE_URL=https://bakery.example.com`
-- `POUNDCAKE_BAKERY_MONITOR_ID=<explicit monitor id or namespace/release>`
-- `POUNDCAKE_BAKERY_BOOTSTRAP_HMAC_KEY_ID=<bootstrap key id>`
-- `POUNDCAKE_BAKERY_ACCOUNT_NUMBER` set when Core tickets should use a default account
-
-The bakery plugin should move from `initializing` to `healthy` after API
-startup registration or a bakery health-check order succeeds. The Plugins UI
+The Bakery plugin should move from `initializing` to `healthy` once a
+Bakery health-check order succeeds. The Plugins UI
 and `cakectl plugins health bakery` both read that stored registry state.
 
 ## Plugin Bootstrap And Health
 
-When PoundCake starts, the enabled bakery plugin still registers:
+Startup bootstrap registers the enabled `bakery` plugin row and provisions its
+adapter credential. Dishwasher then syncs the manifest and policy into the
+following rows.
 
-- a `bakery` plugin row in `service_plugins`
 - a `bakery-health-check` ingredient
 - a `bakery-comms` communication ingredient
 - a `plugin-health-check:bakery` recipe

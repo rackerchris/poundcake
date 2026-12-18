@@ -39,7 +39,8 @@ cakectl --url http://localhost:8080 orders list --processing-status processing
 - `overview`: reader/operator summary over health, observability, orders, communications, and suppressions
 - `orders`: reporting/status views backed by `/orders/status`, `/orders/{id}/status`, and `/orders/{id}/timeline`
 - `dishes`: reporting/status views backed by `/dishes/status` and `/dishes/{id}/ingredient-status`
-- `communications`: redacted communication activity backed by `/communications/activity/status`
+- `communications list` and `communications show` use `/communications/activity/status` for delivery status. `communications activity` requires admin access and includes provider detail from `/communications/activity`.
+- `observability activity` uses `/observability/activity/status` for the reporting feed.
 - `recipes`: recipe CRUD for operator-owned desired state
 - `suppressions`: suppression management
 - `comm-policy`: communication policy management
@@ -73,8 +74,8 @@ cakectl --url http://localhost:8080 --username alice --password secret \
 Read request body from a file:
 
 ```bash
-cakectl --url http://localhost:8080 \
-  api post /suppressions --body-file suppression-payload.json --format json
+cakectl --url http://localhost:8080 --format json \
+  api post /suppressions --body-file suppression-payload.json
 ```
 
 For public or route-level-token endpoints, bypass the CLI session explicitly:
@@ -96,8 +97,8 @@ Post Alertmanager-format payloads to trigger remediation orders.
 
 ```bash
 # Post from a file
-cakectl --url http://localhost:8080 --webhook-token my-token \
-  webhook post -f webhook-payload.json --format json
+cakectl --url http://localhost:8080 --webhook-token my-token --format json \
+  webhook post -f webhook-payload.json
 
 # Post and output only the resulting order ID
 order_id="$(cakectl --url http://localhost:8080 --webhook-token my-token \
@@ -108,8 +109,8 @@ cat alertmanager-alert.json | cakectl --url http://localhost:8080 --webhook-toke
   webhook post --order-id-only
 
 # Post from inline JSON
-cakectl --url http://localhost:8080 --webhook-token my-token \
-  webhook post --body-json '{"status":"firing","alerts":[]}' --format json
+cakectl --url http://localhost:8080 --webhook-token my-token --format json \
+  webhook post '{"status":"firing","alerts":[]}'
 ```
 
 ## Plugin Commands
@@ -180,7 +181,7 @@ cakectl --url http://localhost:8080 scheduled-tasks run-now 7
 
 ```bash
 # List activity suppressed by a specific suppression
-cakectl --url http://localhost:8080 activity suppressed 42 --format json
+cakectl --url http://localhost:8080 --format json activity suppressed 42
 ```
 
 ## Health Commands
@@ -188,6 +189,9 @@ cakectl --url http://localhost:8080 activity suppressed 42 --format json
 ```bash
 # Quick readiness check
 cakectl --url http://localhost:8080 ready
+
+# Reader health reporting
+cakectl --url http://localhost:8080 health-status
 
 # Full health status
 cakectl --url http://localhost:8080 health
