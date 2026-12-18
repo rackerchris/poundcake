@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,9 +24,14 @@ from api.services.communications_policy import (
     policy_has_enabled_routes,
     should_seed_route_step,
 )
+from api.services.direct_recipe_inputs import (
+    resolve_input_template_defaults,
+    resolve_run_input,
+    template_references,
+    uses_run_input,
+)
+from api.services.order_types import is_direct_recipe_order
 from api.types import JSONObject, SCHEDULED_TASK_ORDER_TYPE
-
-TEMPLATE_RE = re.compile(r"\{\{\s*([^}]+?)\s*\}\}")
 
 
 @dataclass(slots=True, frozen=True)
@@ -164,24 +168,37 @@ def _lookup_path(context: JSONObject, path: str) -> Any:
     return current
 
 
-def _hydrate_value(value: Any, context: JSONObject) -> Any:
+def _hydrate_value(
+    value: Any, context: JSONObject, run_inputs: JSONObject | None, *, allow_run_inputs: bool
+) -> Any:
     if isinstance(value, dict):
-        return {key: _hydrate_value(item, context) for key, item in value.items()}
+        return {
+            key: _hydrate_value(item, context, run_inputs, allow_run_inputs=allow_run_inputs)
+            for key, item in value.items()
+        }
     if isinstance(value, list):
-        return [_hydrate_value(item, context) for item in value]
+        return [
+            _hydrate_value(item, context, run_inputs, allow_run_inputs=allow_run_inputs)
+            for item in value
+        ]
     if not isinstance(value, str):
         return value
 
-    full_match = TEMPLATE_RE.fullmatch(value.strip())
-    if full_match:
-        resolved = _lookup_path(context, full_match.group(1).strip())
-        return resolved if resolved is not None else value
-
-    def replace(match: re.Match[str]) -> str:
-        resolved = _lookup_path(context, match.group(1).strip())
-        return "" if resolved is None else str(resolved)
-
-    return TEMPLATE_RE.sub(replace, value)
+    pieces = []
+    offset = 0
+    for start, end, expression in template_references(value, allow_run_inputs=allow_run_inputs):
+        direct_input = allow_run_inputs and uses_run_input(expression)
+        resolved = (
+            resolve_run_input(expression, run_inputs)
+            if direct_input
+            else _lookup_path(context, expression)
+        )
+        if offset == 0 and not value[:start].strip() and not value[end:].strip():
+            return value if resolved is None and not direct_input else resolved
+        pieces.extend((value[offset:start], "" if resolved is None else str(resolved)))
+        offset = end
+    pieces.append(value[offset:])
+    return "".join(pieces)
 
 
 def _enrich_managed_comms_payload(
@@ -225,14 +242,27 @@ def _schema_allows_key(payload_schema: JSONObject | None, key: str) -> bool:
     return True
 
 
-def build_step_payload(ri: RecipeIngredient, *, order: Order | None = None) -> JSONObject | None:
+def build_step_payload(
+    ri: RecipeIngredient,
+    *,
+    order: Order | None = None,
+    run_inputs: JSONObject | None = None,
+    input_schema: JSONObject | None = None,
+) -> JSONObject | None:
     base = dict((ri.ingredient.service_payload_template if ri.ingredient else None) or {})
     overrides = getattr(ri, "service_payload", None)
     if overrides is not None and not isinstance(overrides, dict):
         raise ServicePluginContractError("service_payload must be an object when provided")
     if overrides:
         base.update(overrides)
-    base = _hydrate_value(base, _order_hydration_context(order))
+    allow_run_inputs = input_schema is not None or run_inputs is not None
+    if allow_run_inputs and is_communication_step(ri):
+        _, uses_inputs = resolve_input_template_defaults(base, input_schema)
+        if uses_inputs:
+            raise ServicePluginContractError("Managed communications cannot reference run inputs")
+    base = _hydrate_value(
+        base, _order_hydration_context(order), run_inputs, allow_run_inputs=allow_run_inputs
+    )
     runtime_override = _runtime_payload_override(ri, order)
     if runtime_override:
         base.update(runtime_override)
@@ -289,6 +319,8 @@ def _order_skips_inherited_policy(order: Order | None) -> bool:
     if order is None or not isinstance(order.raw_data, dict):
         return False
     if bool(order.raw_data.get("operator_action")):
+        return True
+    if is_direct_recipe_order(order.raw_data):
         return True
     order_type = str(order.raw_data.get("order_type") or "").strip().lower()
     return order_type == SCHEDULED_TASK_ORDER_TYPE
@@ -380,6 +412,7 @@ def seed_dish_ingredients_for_phase(
     order: Order | None = None,
     existing_by_recipe_ingredient_id: dict[int, DishIngredient] | None = None,
     extra_recipe_ingredients: list[RecipeIngredient] | None = None,
+    run_inputs: JSONObject | None = None,
 ) -> list[DishIngredient]:
     existing = existing_by_recipe_ingredient_id or {}
     existing_rows = list(existing.values())
@@ -392,6 +425,8 @@ def seed_dish_ingredients_for_phase(
         phase=phase,
     )
     seeded: list[DishIngredient] = []
+    direct_config = getattr(recipe, "direct_execution", None)
+    input_schema = direct_config.get("input_schema") if isinstance(direct_config, dict) else None
     seeded_communication_count = 0
     candidates = [(ri, False) for ri in recipe_steps] + [(ri, True) for ri in extra_steps]
     for ri, inherited_policy_step in candidates:
@@ -409,7 +444,12 @@ def seed_dish_ingredients_for_phase(
         if inherited_policy_step and is_comm_step and recipe_has_communication_step:
             continue
 
-        service_payload = build_step_payload(ri, order=order)
+        service_payload = build_step_payload(
+            ri,
+            order=order,
+            run_inputs=run_inputs if not inherited_policy_step else None,
+            input_schema=input_schema if not inherited_policy_step else None,
+        )
         if ri.ingredient is not None:
             service_exec_parameters = build_step_parameters(ri)
             validate_service_operation(service_exec_parameters)

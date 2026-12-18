@@ -50,6 +50,7 @@ from api.schemas.schemas import (
     SuppressionStatsResponse,
     SuppressionUpdate,
 )
+from api.services.order_types import exclude_direct_recipe_orders
 from api.services.suppression_service import (
     compute_suppression_stats,
     count_active_suppressions,
@@ -436,7 +437,12 @@ async def get_observability_overview(
 
     top_errors_result = await db.execute(
         select(Dish.error_message, func.count(Dish.id))
-        .where(Dish.error_message.is_not(None), Dish.error_message != "")
+        .outerjoin(Order, Order.id == Dish.order_id)
+        .where(
+            Dish.error_message.is_not(None),
+            Dish.error_message != "",
+            exclude_direct_recipe_orders(),
+        )
         .group_by(Dish.error_message)
         .order_by(func.count(Dish.id).desc())
         .limit(5)

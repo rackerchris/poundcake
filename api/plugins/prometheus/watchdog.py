@@ -16,6 +16,7 @@ from api.core.config import get_settings
 from api.core.logging import get_logger
 from api.core.time import utc_now_db
 from api.models.models import Order, WatchdogHeartbeatState
+from api.services.order_types import exclude_direct_recipe_orders
 
 logger = get_logger(__name__)
 
@@ -160,6 +161,7 @@ async def _create_synthetic_missing_order(
         select(Order).where(
             Order.fingerprint == fingerprint,
             Order.processing_status.in_(("new", "processing", "resolving")),
+            exclude_direct_recipe_orders(),
         )
     )
     order = existing.scalar_one_or_none()

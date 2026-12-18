@@ -101,7 +101,7 @@ EOSQL
 done < <(
   mariadb -h"${MYSQL_HOST:-localhost}" -P"${MYSQL_PORT:-3306}" -uroot -p"${MYSQL_ROOT_PASSWORD}" \
     --batch --skip-column-names \
-    -e "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='${MYSQL_DATABASE}' AND TABLE_NAME NOT IN ('adapter_credentials','service_identity_credentials','hmac_nonces') AND TABLE_NAME NOT LIKE 'service_identity_credentials_%'"
+    -e "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='${MYSQL_DATABASE}' AND TABLE_NAME NOT IN ('adapter_credentials','service_identity_credentials','hmac_nonces','direct_recipe_runs') AND TABLE_NAME NOT LIKE 'service_identity_credentials_%'"
 )
 
 while IFS= read -r table_name; do
@@ -111,9 +111,10 @@ EOSQL
 done < <(
   mariadb -h"${MYSQL_HOST:-localhost}" -P"${MYSQL_PORT:-3306}" -uroot -p"${MYSQL_ROOT_PASSWORD}" \
     --batch --skip-column-names \
-    -e "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='${MYSQL_DATABASE}' AND TABLE_NAME NOT IN ('adapter_credentials','service_identity_credentials','hmac_nonces') AND TABLE_NAME NOT LIKE 'service_identity_credentials_%'"
+    -e "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='${MYSQL_DATABASE}' AND TABLE_NAME NOT IN ('adapter_credentials','service_identity_credentials','hmac_nonces','direct_recipe_runs') AND TABLE_NAME NOT LIKE 'service_identity_credentials_%'"
 )
 
 mariadb -h"${MYSQL_HOST:-localhost}" -P"${MYSQL_PORT:-3306}" -uroot -p"${MYSQL_ROOT_PASSWORD}" <<EOSQL
+GRANT INSERT, UPDATE ON \`${MYSQL_DATABASE}\`.\`direct_recipe_runs\` TO '${MYSQL_API_USER}'@'%';
 FLUSH PRIVILEGES;
 EOSQL

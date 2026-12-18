@@ -7,6 +7,7 @@
 """Application configuration - merged from poundcake and poundcake-api."""
 
 import os
+from typing import Annotated
 from functools import lru_cache
 
 from pydantic import Field, model_validator
@@ -140,6 +141,10 @@ class Settings(BaseSettings):
     auth_oidc_state_ttl: int = 600
     auth_rbac_enabled: bool = True
     internal_hmac_clock_skew_seconds: int = 300
+    direct_recipe_clients: dict[
+        Annotated[str, Field(pattern=r"^recipe-automation-[a-z0-9][a-z0-9-]{0,13}$")],
+        set[Annotated[int, Field(strict=True, gt=0, le=2147483647)]],
+    ] = Field(default_factory=dict)
     force_secure_cookie: bool = True
 
     # Local bootstrap superuser.

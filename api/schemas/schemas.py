@@ -746,6 +746,50 @@ class RecipeIngredientStatusResponse(BaseModel):
 # =============================================================================
 
 
+class DirectExecutionConfig(BaseModel):
+    """Recipe-authorable opt-in and input contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    input_schema: JSONObject = Field(
+        default_factory=lambda: {"type": "object", "additionalProperties": False, "properties": {}}
+    )
+
+
+class DirectRecipeRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: JSONObject
+
+
+class DirectRecipeRunReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: int
+    recipe_id: int
+    req_id: str
+    status_url: str
+
+
+class DirectRecipeRunStatus(DirectRecipeRunReceipt):
+    state: Literal["queued", "running", "succeeded", "failed", "errored", "timeout", "canceled"]
+    submitted_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None = None
+    error_code: (
+        Literal[
+            "recipe_unavailable",
+            "invalid_plan",
+            "execution_failed",
+            "execution_error",
+            "execution_timeout",
+            "execution_canceled",
+        ]
+        | None
+    ) = None
+
+
 class RecipeBase(BaseModel):
     """Base schema for Recipe creation/updates."""
 
@@ -753,6 +797,7 @@ class RecipeBase(BaseModel):
     description: Optional[str] = None
     enabled: bool = True
     clear_timeout_sec: Optional[int] = Field(default=None, gt=0)
+    direct_execution: DirectExecutionConfig | None = None
 
 
 class RecipeCreate(RecipeBase):
@@ -769,6 +814,7 @@ class RecipeUpdate(BaseModel):
     description: Optional[str] = None
     enabled: Optional[bool] = None
     clear_timeout_sec: Optional[int] = Field(default=None, gt=0)
+    direct_execution: DirectExecutionConfig | None = None
     recipe_ingredients: Optional[List[RecipeIngredientCreate]] = None
     communications: Optional[RecipeCommunicationsConfig] = None
 
@@ -929,6 +975,8 @@ class OrderCreate(OrderBase):
 
 class OrderUpdate(BaseModel):
     """Schema for updating an order (all fields optional)."""
+
+    model_config = ConfigDict(extra="allow")
 
     alert_status: Optional[AlertStatus] = None
     processing_status: Optional[OrderProcessingStatus] = None

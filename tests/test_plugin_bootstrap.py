@@ -942,6 +942,7 @@ async def test_service_identity_bootstrap_registers_hmac_credentials(
         service_type="prep-chef",
         plugin_short_id="prepaaa1",
         credential_status="unknown",
+        plugin_type="internal_plugin",
         enabled=True,
     )
     db = _BeginFakeDb(row)

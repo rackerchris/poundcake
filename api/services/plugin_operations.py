@@ -195,7 +195,9 @@ async def upsert_recipes(
             recipe_by_name: dict[str, int] = {}
             for recipe_payload in recipes:
                 name = recipe_payload.name
-                result = await db.execute(select(Recipe).where(Recipe.name == name))
+                result = await db.execute(
+                    select(Recipe).where(Recipe.name == name).with_for_update()
+                )
                 recipe = result.scalars().first()
 
                 if recipe is None:
@@ -213,7 +215,7 @@ async def upsert_recipes(
                     db.add(recipe)
                     await db.flush()
                     created += 1
-                elif not _is_managed(recipe):
+                elif not is_plugin_managed_recipe(recipe):
                     skipped += 1
                     continue
                 else:
@@ -224,6 +226,7 @@ async def upsert_recipes(
                     )
                     recipe.enabled = recipe_payload.enabled
                     recipe.clear_timeout_sec = recipe_payload.clear_timeout_sec
+                    recipe.direct_execution = None
                     recipe.updated_at = now
                     recipe.deleted = False
                     updated += 1
@@ -327,10 +330,9 @@ async def upsert_recipes(
 MANAGED_REMEDIATION_MARKER = "managed-by:poundcake-genestack-monitoring"
 
 
-def _is_managed(recipe: Recipe) -> bool:
-    """Return ``True`` when the recipe description carries a managed marker."""
-    description = str(recipe.description or "")
-    return "managed-by:" in description
+def is_plugin_managed_recipe(recipe: Recipe) -> bool:
+    """Return whether the recipe description carries a plugin ownership marker."""
+    return "managed-by:" in str(recipe.description or "")
 
 
 def _managed_step_marker_matches(value: object) -> bool:
@@ -493,7 +495,7 @@ async def list_recipe_management_states(
         states[name] = RecipeManagementState(
             name=name,
             exists=True,
-            managed=_is_managed(row),
+            managed=is_plugin_managed_recipe(row),
             enabled=bool(getattr(row, "enabled", False)),
             deleted=bool(getattr(row, "deleted", False)),
         )

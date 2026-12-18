@@ -42,6 +42,12 @@ import {
   ApiError,
 } from "./api";
 import {
+  getDirectRecipeRun,
+  importRecipeAutomationCredential,
+  submitDirectRecipeRun,
+  type RecipeAutomationCredential,
+} from "./directRecipeApi";
+import {
   compactJson,
   datetimeLocalToUtcIso,
   formatDate,
@@ -60,10 +66,12 @@ import type {
   CommunicationPolicyRecord,
   CommunicationRouteRecord,
   DeleteResponse,
+  DirectRecipeRunReceipt,
+  DirectRecipeRunStatus,
   DishIngredientStatusRecord,
   DishStatusRecord,
   HealthResponse,
-  CommunicationActivityRecord,
+  CommunicationActivityStatusRecord,
   IncidentTimelineEvent,
   IncidentTimelineOrderRecord,
   IncidentTimelineResponse,
@@ -88,7 +96,6 @@ import {
   authRoleBindingRecordArraySchema,
   authRoleBindingRecordSchema,
   authRoleBindingUpdateRequestSchema,
-  communicationActivityRecordArraySchema,
   communicationActivityStatusRecordArraySchema,
   communicationPolicyRecordSchema,
   communicationPolicyUpdateRequestSchema,
@@ -98,6 +105,7 @@ import {
   healthResponseSchema,
   incidentTimelineResponseSchema,
   ingredientRecordArraySchema,
+  ingredientStatusRecordArraySchema,
   ingredientRecordSchema,
   observabilityActivityStatusRecordArraySchema,
   operatorAuditRecordArraySchema,
@@ -118,8 +126,6 @@ import {
   scheduledTaskStatusRecordSchema,
   scheduledTaskStatusRecordArraySchema,
   suppressionCreateRequestSchema,
-  suppressionRecordArraySchema,
-  suppressionRecordSchema,
   suppressionStatusRecordArraySchema,
   type UIOperatorActionRequest,
   uiOperatorActionRequestSchema,
@@ -187,6 +193,10 @@ const workflowStepSchema = z.object({
   operation: z.string().optional(),
   service_payload_values: z.record(z.string(), z.any()).optional(),
   execution_parameters_override_text: z.string().optional(),
+  service_payload_json: z.string().optional(),
+  service_exec_expected_secs: z.number().int().positive().nullable().optional(),
+  service_exec_timeout: z.number().int().positive().nullable().optional(),
+  service_exec_expected_outcome: z.unknown().optional(),
 });
 
 const communicationRouteSchema = z.object({
@@ -200,14 +210,19 @@ const communicationRouteSchema = z.object({
 });
 
 const workflowSchema = z.object({
-  name: z.string().min(1, "Recipe name is required"),
+  name: z.string().min(1, "Recipe name is required").max(255),
   description: z.string().optional(),
   enabled: z.boolean(),
   clear_timeout_sec: z.string().optional(),
+  direct_execution_enabled: z.boolean(),
+  direct_execution_schema_json: z.string(),
+  edit_step_payload_as_json: z.boolean(),
   recipe_ingredients: z.array(workflowStepSchema).min(1, "Add at least one recipe step"),
   communications_mode: z.enum(["inherit", "local"]),
   communications_routes: z.array(communicationRouteSchema),
 });
+
+const EMPTY_DIRECT_INPUT_SCHEMA = { type: "object", additionalProperties: false, properties: {} };
 
 type WorkflowFormInput = z.input<typeof workflowSchema>;
 type WorkflowFormValues = z.output<typeof workflowSchema>;
@@ -371,7 +386,8 @@ function SessionGate() {
               <Route path="/config/plugins/:serviceType" element={<PluginsPage />} />
               <Route path="/config/communications" element={<CommunicationPolicyPage />} />
               <Route path="/config/communication-policy" element={<RedirectPreserveQuery to="/config/communications" />} />
-              <Route path="/config/workflows" element={<RecipesPage />} />
+              <Route path="/config/workflows" element={<WorkflowsPage />} />
+              <Route path="/config/workflows/direct-runs" element={<DirectRecipeRunsPage />} />
               <Route path="/config/recipes" element={<RedirectPreserveQuery to="/config/workflows" />} />
               <Route path="/config/actions" element={<IngredientTemplatesPage />} />
               <Route path="/config/ingredient-templates" element={<RedirectPreserveQuery to="/config/actions" />} />
@@ -520,7 +536,7 @@ function LoginPage() {
             </div>
             <div className="hint-card">
               <strong>Communication visibility</strong>
-              <p>Track Core ticket IDs, remote delivery status, provider references, and last errors without hunting through logs.</p>
+              <p>Track delivery status for ticketing and chat routes.</p>
             </div>
             <div className="hint-card">
               <strong>Clear configuration tools</strong>
@@ -2392,7 +2408,7 @@ function IncidentDetail({
   const commsQuery = useQuery({
     queryKey: ["incident-communications", order.id],
     queryFn: () =>
-      apiGet("/api/v1/communications/activity?limit=200", communicationActivityRecordArraySchema),
+      apiGet("/api/v1/communications/activity/status?limit=200", communicationActivityStatusRecordArraySchema),
   });
   const routes = (commsQuery.data || []).filter(
     (item) => item.reference_type === "incident" && item.reference_id === String(order.id),
@@ -2614,8 +2630,8 @@ function CommunicationRoutesPage() {
     queryKey: ["communications-activity"],
     queryFn: () =>
       apiGet(
-        "/api/v1/communications/activity?limit=200",
-        communicationActivityRecordArraySchema,
+        "/api/v1/communications/activity/status?limit=200",
+        communicationActivityStatusRecordArraySchema,
       ),
   });
 
@@ -2645,10 +2661,6 @@ function CommunicationRoutesPage() {
       item.reference_type,
       item.remote_state,
       item.lifecycle_state,
-      item.ticket_id,
-      item.provider_reference_id,
-      item.operation_id,
-      item.last_error,
     ]
       .filter(Boolean)
       .join(" ")
@@ -2663,7 +2675,7 @@ function CommunicationRoutesPage() {
     <div className="page-stack">
       <PageHeader
         title="Communications"
-        description="Outbound history for ticketing and chat channels, including ticket numbers, provider references, and last errors."
+        description="Delivery history for ticketing and chat channels."
       />
       <div className="toolbar">
         <label>
@@ -2690,7 +2702,7 @@ function CommunicationRoutesPage() {
         </label>
         <label className="toolbar-search">
           Search
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Destination, ticket number, incident" />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Destination, channel, incident" />
         </label>
       </div>
 
@@ -2722,7 +2734,7 @@ function CommunicationRoutesPage() {
           </div>
         </Panel>
 
-        <Panel title="Selected route" subtitle="Current status, provider references, and last known error.">
+        <Panel title="Selected route" subtitle="Current delivery status and last update.">
           {selected ? (
             <div className="detail-stack">
               <DetailList>
@@ -2732,17 +2744,9 @@ function CommunicationRoutesPage() {
                 <DetailRow label="Channel" value={titleize(selected.channel)} />
                 <DetailRow label="Destination" value={selected.destination || "-"} />
                 <DetailRow label="Route kind" value={isTicketingChannel(selected.channel) ? "Ticketing" : "Notification"} />
-                <DetailRow
-                  label={isTicketingChannel(selected.channel) ? "Ticket number" : "Provider reference"}
-                  value={communicationActivityReferenceValue(selected)}
-                />
-                <DetailRow label="Operation ID" value={selected.operation_id || "-"} />
                 <DetailRow label="Lifecycle state" value={selected.lifecycle_state || "-"} />
                 <DetailRow label="Remote state" value={selected.remote_state || "-"} />
-                <DetailRow label="Writable" value={selected.writable === null || selected.writable === undefined ? "-" : String(selected.writable)} />
-                <DetailRow label="Reopenable" value={selected.reopenable === null || selected.reopenable === undefined ? "-" : String(selected.reopenable)} />
                 <DetailRow label="Last update" value={formatLongDate(selected.updated_at)} />
-                <DetailRow label="Last error" value={selected.last_error || "-"} />
               </DetailList>
             </div>
           ) : (
@@ -2829,8 +2833,8 @@ function SuppressionsPage() {
       });
       return apiPost("/api/v1/suppressions", operatorActionAcceptedResponseSchema, request);
     },
-    onSuccess: async () => {
-      notify("success", "Suppression created.");
+    onSuccess: async (result) => {
+      notify("success", `Suppression create order ${result.order_id} accepted.`);
       if (hasPrefill) {
         const next = new URLSearchParams(searchParams);
         next.delete("label_key");
@@ -2855,17 +2859,17 @@ function SuppressionsPage() {
         target: String(suppression.id),
         details: { name: suppression.name },
       });
-      return apiPost(`/api/v1/suppressions/${suppression.id}/cancel`, suppressionRecordSchema);
+      return apiPost(`/api/v1/suppressions/${suppression.id}/cancel`, operatorActionAcceptedResponseSchema);
     },
-    onSuccess: async () => {
+    onSuccess: async (result, suppression) => {
       logOperatorAction({
         surface: "operations.suppressions",
         action: "cancel_suppression",
         status: "success",
-        target: pendingCancellation ? String(pendingCancellation.id) : undefined,
-        details: { name: pendingCancellation?.name || null },
+        target: String(suppression.id),
+        details: { name: suppression.name, order_id: result.order_id },
       });
-      notify("success", "Suppression canceled. Verify active suppressions and communication routes if this window affected live alerts.");
+      notify("success", `Suppression cancel order ${result.order_id} accepted.`);
       setPendingCancellation(null);
       await queryClient.invalidateQueries({ queryKey: ["suppressions-status"] });
     },
@@ -3161,7 +3165,7 @@ function SuppressionsPage() {
           )}
           confirmLabel="Cancel suppression"
           consequence="Canceling this suppression can let matching alerts resume normal routing and ticket activity immediately."
-          impact="This change takes effect immediately for future suppression checks."
+          impact="PoundCake queues an order to expire the silence in Alertmanager."
           immediateChanges={[
             "Future alert evaluations stop honoring this suppression window as soon as the cancellation is stored.",
             "Matching alerts can resume normal routing, ticket updates, and notification fan-out on their next evaluation cycle.",
@@ -3738,7 +3742,7 @@ function SystemActivityPage() {
     <div className="page-stack">
       <PageHeader
         title="System Activity"
-        description="Internal scheduled work, plugin health checks, sync jobs, and their execution history."
+        description="Scheduled work, plugin jobs, direct recipe runs, and their execution history."
       />
       <div className="toolbar">
         <label className="toolbar-search">
@@ -3911,7 +3915,7 @@ function AlertRulesPage() {
           order_id: result.order_id,
         },
       });
-      notify("success", `Saved live rule ${payload.ruleName} as order ${result.order_id}. Verify Alerts or any active Orders affected by this rule.`);
+      notify("success", `Update order ${result.order_id} accepted for ${payload.ruleName}.`);
       setPendingRuleSave(null);
       await queryClient.invalidateQueries({ queryKey: ["prometheus-rules", namespace] });
     },
@@ -3959,10 +3963,27 @@ function AlertRulesPage() {
     },
     onError: (error) => notify("error", getErrorMessage(error)),
   });
+  const catalogPluginEnabled = servicePlugins.some((plugin) => plugin.service_type === "genestack_monitoring" && plugin.enabled);
+  const catalogTaskQuery = useQuery({
+    queryKey: ["scheduled-tasks", "genestack_monitoring"],
+    enabled: canEdit && catalogPluginEnabled,
+    queryFn: () =>
+      apiGet(
+        "/api/v1/scheduled-tasks/status?service_type=genestack_monitoring",
+        scheduledTaskStatusRecordArraySchema,
+      ),
+  });
+  const catalogTask = catalogPluginEnabled ? catalogTaskQuery.data?.find(
+    (task) => task.task_key === "plugin-content-sync:genestack_monitoring" && isOperatorRunnableScheduledTask(task),
+  ) : undefined;
   const syncContentMutation = useMutation({
-    mutationFn: () =>
-      apiPost("/api/v1/plugins/genestack_monitoring/sync-content", operatorActionAcceptedResponseSchema, {}),
-    onSuccess: (result) => notify("success", `Catalog sync order ${result.order_id} accepted. ${result.message}`),
+    mutationFn: (task: ScheduledTaskStatusRecord) =>
+      apiPost(`/api/v1/scheduled-tasks/${task.id}/run-now`, scheduledTaskStatusRecordSchema),
+    onSuccess: async (task) => {
+      notify("success", task.last_message || "Catalog sync requested.");
+      await queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
+      await queryClient.invalidateQueries({ queryKey: ["system-activity"] });
+    },
     onError: (error) => notify("error", getErrorMessage(error)),
   });
   const reloadPrometheusMutation = useMutation({
@@ -3971,10 +3992,6 @@ function AlertRulesPage() {
     onSuccess: (result) => notify("success", `Prometheus reload order ${result.order_id} accepted. ${result.message}`),
     onError: (error) => notify("error", getErrorMessage(error)),
   });
-
-  if (!k8sPlugin) {
-    return <PageError message="The Kubernetes service plugin is not registered." />;
-  }
 
   const response = query.data;
   const rows = (response?.items || []).filter((item) => {
@@ -4039,6 +4056,10 @@ function AlertRulesPage() {
     });
   }
 
+  if (!k8sPlugin) {
+    return <PageError message="The Kubernetes service plugin is not registered." />;
+  }
+
   return (
     <div className="page-stack">
       <PageHeader
@@ -4053,11 +4074,11 @@ function AlertRulesPage() {
         <div className="form-actions">
           <button
             className="ghost-button"
-            disabled={!canEdit || syncContentMutation.isPending || !servicePlugins.some((plugin) => plugin.service_type === "genestack_monitoring")}
+            disabled={!canEdit || syncContentMutation.isPending || !catalogTask}
             type="button"
-            onClick={() => syncContentMutation.mutate()}
+            onClick={() => catalogTask && syncContentMutation.mutate(catalogTask)}
           >
-            {syncContentMutation.isPending ? "Syncing..." : "Sync catalog"}
+            {syncContentMutation.isPending ? "Requesting..." : "Sync catalog"}
           </button>
           <p className="login-note">
             Export on a selected rule opens a GitHub PR. Leave that PR unmerged unless the rule change should land in genestack-monitoring.
@@ -4188,12 +4209,12 @@ function AlertRulesPage() {
               rule_definition: "Rule definition",
             },
           )}
-          confirmLabel="Save live rule"
-          consequence="This overwrites the live PrometheusRule in-cluster immediately. Active alert evaluation can change before any Git export happens."
-          impact="The next Prometheus rule evaluation uses this live rule definition."
+          confirmLabel="Queue rule update"
+          consequence="The update order changes the live PrometheusRule in the cluster. Alert evaluation can change before any Git export happens."
+          impact="Prometheus uses the updated definition after the cluster applies it."
           immediateChanges={[
             "Prometheus starts using the saved live rule definition on the next evaluation cycle.",
-            "This updates cluster behavior immediately even if no Git export has happened yet.",
+            "Cluster behavior can change before a Git export runs.",
           ]}
           isPending={saveRuleMutation.isPending}
           onCancel={() => setPendingRuleSave(null)}
@@ -4843,6 +4864,218 @@ function CommunicationPolicyPage() {
   );
 }
 
+function WorkflowsPage() {
+  const principal = usePrincipal();
+  return canManageWorkflows(principal) ? <RecipesPage /> : <RecipeStatusPage />;
+}
+
+function DirectRecipeRunsPage() {
+  const principal = usePrincipal();
+  const settings = useSettings();
+  return (
+    <div className="page-stack">
+      <PageHeader title="Direct recipe runs" description="Submit a recipe or check an existing run with a provisioned recipe automation credential." />
+      <div><Link to="/config/workflows">Back to workflows</Link></div>
+      {!settings.auth_enabled ? (
+        <PageError message="Direct recipe runs require API authentication to be enabled." />
+      ) : !canManageWorkflows(principal) ? (
+        <PageError message="The direct recipe runs page requires an operator or admin session." />
+      ) : !window.isSecureContext || !window.crypto?.subtle ? (
+        <PageError message="Open PoundCake over HTTPS or on localhost to sign direct recipe requests." />
+      ) : (
+        <DirectRecipeRunForms />
+      )}
+    </div>
+  );
+}
+
+function DirectRecipeRunForms() {
+  const [params] = useSearchParams();
+  const idempotencyKeyId = useId();
+  const [recipeId, setRecipeId] = useState(params.get("recipe") ?? "");
+  const [inputs, setInputs] = useState("{}");
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  const [statusRecipeId, setStatusRecipeId] = useState(recipeId);
+  const [orderId, setOrderId] = useState("");
+  const [credential, setCredential] = useState<RecipeAutomationCredential | null>(null);
+  const [receipt, setReceipt] = useState<DirectRecipeRunReceipt | null>(null);
+  const [status, setStatus] = useState<DirectRecipeRunStatus | null>(null);
+  const [pending, setPending] = useState<"import" | "submit" | "status" | null>(null);
+  const [credentialError, setCredentialError] = useState("");
+  const [submitError, setSubmitError] = useState("");
+  const [statusError, setStatusError] = useState("");
+
+  function clearCredential() {
+    setCredential(null);
+    setCredentialError("");
+    setSubmitError("");
+    setStatusError("");
+    setReceipt(null);
+    setStatus(null);
+  }
+
+  async function loadCredential(file: File) {
+    clearCredential();
+    setPending("import");
+    try {
+      setCredential(await importRecipeAutomationCredential(file));
+    } catch (error) {
+      setCredentialError(getErrorMessage(error));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!credential || pending) return;
+    const key = idempotencyKey || crypto.randomUUID();
+    setIdempotencyKey(key);
+    setReceipt(null);
+    setSubmitError("");
+    setPending("submit");
+    try {
+      const result = await submitDirectRecipeRun(credential, Number(recipeId), inputs, key);
+      setReceipt(result);
+      setStatusRecipeId(String(result.recipe_id));
+      setOrderId(String(result.order_id));
+      setStatus(null);
+      setStatusError("");
+    } catch (error) {
+      setSubmitError(getErrorMessage(error));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function readStatus(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!credential || pending) return;
+    setStatus(null);
+    setStatusError("");
+    setPending("status");
+    try {
+      setStatus(await getDirectRecipeRun(credential, Number(statusRecipeId), Number(orderId)));
+    } catch (error) {
+      setStatusError(getErrorMessage(error));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <>
+      <Panel title="Automation credential" subtitle="Import the exported credential for an authorized automation identity. The signing key stays in memory while this page is open.">
+        <div className="form-actions">
+          <FormField label="Credential file">
+            <input type="file" accept=".json,application/json" disabled={pending !== null} onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void loadCredential(file);
+            }} />
+          </FormField>
+          {credential ? (
+            <button className="ghost-button" type="button" disabled={pending !== null} onClick={clearCredential}>Clear credential</button>
+          ) : null}
+        </div>
+        {credential ? <p role="status">Loaded {credential.keyId}</p> : null}
+        {credentialError ? <div role="alert"><PageError message={credentialError} compact /></div> : null}
+      </Panel>
+      <div className="grid-two">
+        <Panel title="Submit run" subtitle="The automation identity needs a grant for the selected recipe.">
+          <form className="form-stack" onSubmit={submit}>
+            <FormField label="Recipe ID">
+              <input required type="number" min={1} max={2147483647} value={recipeId} onChange={(event) => setRecipeId(event.target.value)} />
+            </FormField>
+            <FormField label="Inputs (JSON)">
+              <textarea rows={5} value={inputs} onChange={(event) => setInputs(event.target.value)} />
+            </FormField>
+            <div className="form-field">
+              <div className="field-label">
+                <label htmlFor={idempotencyKeyId}>Idempotency key</label>
+                <HelpBubble label="Idempotency key" help="Leave blank to generate a key. Reuse that key with the same inputs to retry. Clear it before starting a new run." />
+              </div>
+              <input id={idempotencyKeyId} value={idempotencyKey} maxLength={128} onChange={(event) => setIdempotencyKey(event.target.value)} />
+            </div>
+            <div className="form-actions">
+              <button className="primary-button" type="submit" disabled={!credential || pending !== null}>
+                {pending === "submit" ? "Submitting…" : "Submit run"}
+              </button>
+            </div>
+          </form>
+          {submitError ? <div role="alert"><PageError message={submitError} compact /></div> : null}
+          {receipt ? <p role="status">Accepted order {receipt.order_id} for recipe {receipt.recipe_id}. Request ID {receipt.req_id}.</p> : null}
+        </Panel>
+        <Panel title="Run status" subtitle="Use the automation identity that submitted the run.">
+          <form className="form-stack" onSubmit={readStatus}>
+            <FormField label="Recipe ID">
+              <input required type="number" min={1} max={2147483647} value={statusRecipeId} onChange={(event) => setStatusRecipeId(event.target.value)} />
+            </FormField>
+            <FormField label="Order ID">
+              <input required type="number" min={1} max={2147483647} value={orderId} onChange={(event) => setOrderId(event.target.value)} />
+            </FormField>
+            <div className="form-actions">
+              <button className="ghost-button" type="submit" disabled={!credential || pending !== null}>
+                {pending === "status" ? "Checking…" : "Check status"}
+              </button>
+            </div>
+          </form>
+          {statusError ? <div role="alert"><PageError message={statusError} compact /></div> : null}
+          {status ? (
+            <div role="status">
+              <p><StatusBadge status={status.state}>{titleize(status.state)}</StatusBadge> Order {status.order_id} for recipe {status.recipe_id}</p>
+              <p>Submitted {formatDate(status.submitted_at)} · Updated {formatDate(status.updated_at)}</p>
+              {status.finished_at ? <p>Finished {formatDate(status.finished_at)}</p> : null}
+              {status.error_code ? <p>{titleize(status.error_code)}</p> : null}
+              <p>Request ID {status.req_id}</p>
+            </div>
+          ) : null}
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+function RecipeStatusPage() {
+  const query = useQuery({
+    queryKey: ["recipe-status"],
+    queryFn: () => apiGet("/api/v1/recipes/status?limit=200", recipeStatusRecordArraySchema),
+  });
+
+  if (query.isLoading) {
+    return <PageLoading message="Loading recipe status." />;
+  }
+  if (query.isError || !query.data) {
+    return <PageError message={getErrorMessage(query.error)} />;
+  }
+
+  return (
+    <div className="page-stack">
+      <PageHeader title="Workflows" description="Recipe availability, steps, and communication routes." />
+      <Panel title="Workflow inventory">
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Status</th><th>Steps</th><th>Communication routes</th><th>Updated</th></tr>
+            </thead>
+            <tbody>
+              {query.data.map((recipe) => (
+                <tr key={recipe.id}>
+                  <td>{recipe.name}</td>
+                  <td>{!recipe.enabled ? "Disabled" : recipe.can_execute ? "Available" : "Unavailable"}</td>
+                  <td>{recipe.step_count}</td>
+                  <td>{recipe.communication_route_count}</td>
+                  <td>{formatDate(recipe.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
 function RecipesPage() {
   const notify = useToast();
   const principal = usePrincipal();
@@ -4896,6 +5129,9 @@ function RecipesPage() {
       description: "",
       enabled: true,
       clear_timeout_sec: "",
+      direct_execution_enabled: false,
+      direct_execution_schema_json: compactJson(EMPTY_DIRECT_INPUT_SCHEMA),
+      edit_step_payload_as_json: false,
       communications_mode: settings.global_communications_configured ? "inherit" : "local",
       communications_routes: [],
       recipe_ingredients: [
@@ -4971,6 +5207,11 @@ function RecipesPage() {
       description: editingWorkflow.description || "",
       enabled: editingWorkflow.enabled,
       clear_timeout_sec: editingWorkflow.clear_timeout_sec ? String(editingWorkflow.clear_timeout_sec) : "",
+      direct_execution_enabled: editingWorkflow.direct_execution?.enabled ?? false,
+      direct_execution_schema_json: compactJson(
+        editingWorkflow.direct_execution?.input_schema ?? EMPTY_DIRECT_INPUT_SCHEMA,
+      ),
+      edit_step_payload_as_json: Boolean(editingWorkflow.direct_execution),
       communications_mode: editingWorkflow.communications.mode,
       communications_routes:
         editingWorkflow.communications.mode === "local"
@@ -4997,6 +5238,10 @@ function RecipesPage() {
         run_condition: step.run_condition,
         parallel_group: step.parallel_group,
         depth: step.depth,
+        service_payload_json: step.execution_payload_override ? compactJson(step.execution_payload_override) : "",
+        service_exec_expected_secs: step.service_exec_expected_secs,
+        service_exec_timeout: step.service_exec_timeout,
+        service_exec_expected_outcome: step.service_exec_expected_outcome,
         execution_parameters_override_text: step.execution_parameters_override
           ? compactJson(step.execution_parameters_override)
           : "",
@@ -5034,11 +5279,22 @@ function RecipesPage() {
       if (values.enabled && values.communications_mode === "local" && !values.communications_routes.some((route) => route.enabled)) {
         throw new Error("Enabled recipes need at least one enabled recipe-specific communication route.");
       }
+      const currentDirectExecution = editingWorkflow?.direct_execution;
+      const directExecution = values.direct_execution_enabled || currentDirectExecution
+        ? {
+            enabled: values.direct_execution_enabled,
+            input_schema: parseOptionalJson(values.direct_execution_schema_json, "Direct execution input schema")
+              ?? EMPTY_DIRECT_INPUT_SCHEMA,
+          }
+        : undefined;
       const payload = {
         name: values.name,
         description: values.description || null,
         enabled: values.enabled,
         clear_timeout_sec: values.clear_timeout_sec ? Number(values.clear_timeout_sec) : null,
+        direct_execution: JSON.stringify(directExecution) === JSON.stringify(currentDirectExecution ?? undefined)
+          ? undefined
+          : directExecution,
         communications: {
           mode: values.communications_mode,
           routes:
@@ -5060,10 +5316,15 @@ function RecipesPage() {
           on_success: step.on_success,
           parallel_group: step.parallel_group,
           depth: step.depth,
-          service_payload: buildServicePayloadForStep(
-            step,
-            actionsQuery.data?.find((action) => action.id === Number(step.ingredient_id)),
-          ),
+          service_payload: values.edit_step_payload_as_json
+            ? parseOptionalJson(step.service_payload_json, "Step payload JSON") ?? null
+            : buildServicePayloadForStep(
+                step,
+                actionsQuery.data?.find((action) => action.id === Number(step.ingredient_id)),
+              ),
+          service_exec_expected_secs: step.service_exec_expected_secs,
+          service_exec_timeout: step.service_exec_timeout,
+          service_exec_expected_outcome: step.service_exec_expected_outcome,
           service_exec_parameters_override: buildExecutionParametersForStep(
             step,
             actionsQuery.data?.find((action) => action.id === Number(step.ingredient_id)),
@@ -5139,6 +5400,8 @@ function RecipesPage() {
 
   const availableActions = actionsQuery.data.filter((action) => !isCommunicationAction(action));
   const watchedSteps = form.watch("recipe_ingredients");
+  const directExecutionEnabled = form.watch("direct_execution_enabled");
+  const editStepPayloadAsJson = form.watch("edit_step_payload_as_json");
   const watchedCommunicationMode = form.watch("communications_mode");
   const watchedCommunicationRoutes = form.watch("communications_routes");
   const communicationTargetOptions = communicationTargetsFromPolicy(
@@ -5160,6 +5423,7 @@ function RecipesPage() {
         title="Workflows"
         description="Build reusable remediation and utility workflows, then choose whether they inherit the global communications policy or define workflow-specific routes."
       />
+      {settings.auth_enabled ? <div><Link className="ghost-button" to="/config/workflows/direct-runs">Direct recipe runs</Link></div> : null}
       <Panel
         title="Repo sync"
         subtitle="Export user-facing workflows as YAML and open a GitHub PR. Import resolves steps against plugin ingredient templates; it does not create actions."
@@ -5230,6 +5494,9 @@ function RecipesPage() {
                   <td>{workflow.recipe_ingredients.length}</td>
                   <td>{formatDate(workflow.updated_at)}</td>
                   <td className="action-cell">
+                    {settings.auth_enabled && workflow.enabled && workflow.direct_execution?.enabled ? (
+                      <Link className="ghost-button" to={`/config/workflows/direct-runs?recipe=${workflow.id}`}>Run</Link>
+                    ) : null}
                     <button
                       className="ghost-button"
                       disabled={!canEdit}
@@ -5311,6 +5578,31 @@ function RecipesPage() {
                     <span>Recipe is enabled</span>
                   </label>
                 </FormField>
+
+                <FormField label="Direct execution" help="Allow automation identities with a grant for this recipe to submit runs.">
+                  <label className="toggle-row">
+                    <input type="checkbox" {...form.register("direct_execution_enabled", {
+                      onChange: (event) => {
+                        if (!event.target.checked || form.getValues("edit_step_payload_as_json")) return;
+                        form.getValues("recipe_ingredients").forEach((step, index) => {
+                          const action = availableActions.find((item) => item.id === step.ingredient_id);
+                          const payload = buildServicePayloadForStep(step, action);
+                          const path = `recipe_ingredients.${index}.service_payload_json` as const;
+                          if (!form.getValues(path) || form.getFieldState(`recipe_ingredients.${index}.service_payload_values`).isDirty) {
+                            form.setValue(path, payload ? compactJson(payload) : "");
+                          }
+                        });
+                        form.setValue("edit_step_payload_as_json", true);
+                      },
+                    })} />
+                    <span>Allow direct recipe runs</span>
+                  </label>
+                </FormField>
+                {directExecutionEnabled ? (
+                  <FormField label="Direct execution input schema" help="Enter a JSON Schema for an object with additionalProperties set to false.">
+                    <textarea {...form.register("direct_execution_schema_json")} rows={5} />
+                  </FormField>
+                ) : null}
 
                 <div className="builder-header">
                   <div>
@@ -5503,6 +5795,10 @@ function RecipesPage() {
                               valueAsNumber: true,
                               onChange: (event) => {
                                 const action = availableActions.find((item) => item.id === Number(event.target.value));
+                                form.setValue(`recipe_ingredients.${index}.service_payload_json` as const, "");
+                                form.setValue(`recipe_ingredients.${index}.service_exec_expected_secs` as const, null);
+                                form.setValue(`recipe_ingredients.${index}.service_exec_timeout` as const, null);
+                                form.setValue(`recipe_ingredients.${index}.service_exec_expected_outcome` as const, undefined);
                                 const defaults = workflowStepFormDefaults(action);
                                 form.setValue(`recipe_ingredients.${index}.operation` as const, defaults.operation || "");
                                 form.setValue(
@@ -5525,10 +5821,9 @@ function RecipesPage() {
                           form={form}
                           index={index}
                         />
-                        <FormField label="Run phase" help="Choose whether this runs when the alert fires, resolves, escalates, or both.">
+                        <FormField label="Run phase" help="Choose whether this runs when the alert fires, resolves, or both.">
                           <select {...form.register(`recipe_ingredients.${index}.run_phase` as const)}>
                             <option value="firing">firing</option>
-                            <option value="escalation">escalation</option>
                             <option value="resolving">resolving</option>
                             <option value="both">both</option>
                           </select>
@@ -5545,11 +5840,17 @@ function RecipesPage() {
                           </select>
                         </FormField>
                       </div>
-                      <ServicePayloadFields
-                        action={availableActions.find((item) => item.id === Number(watchedSteps[index]?.ingredient_id))}
-                        form={form}
-                        index={index}
-                      />
+                      {editStepPayloadAsJson ? (
+                        <FormField label="Step payload JSON" help="Override the template payload with a JSON object. Direct input references require JSON defaults.">
+                          <textarea {...form.register(`recipe_ingredients.${index}.service_payload_json` as const)} rows={4} />
+                        </FormField>
+                      ) : (
+                        <ServicePayloadFields
+                          action={availableActions.find((item) => item.id === Number(watchedSteps[index]?.ingredient_id))}
+                          form={form}
+                          index={index}
+                        />
+                      )}
                       <div className="grid-two">
                         <FormField label="On success" help="Continue keeps the recipe moving; stop ends the recipe after this step succeeds.">
                           <select {...form.register(`recipe_ingredients.${index}.on_success` as const)}>
@@ -5618,6 +5919,7 @@ function RecipesPage() {
             {
               name: editingWorkflow?.name,
               enabled: editingWorkflow?.enabled,
+              direct_execution: editingWorkflow?.direct_execution?.enabled ?? false,
               communications_mode: editingWorkflow?.communications.mode,
               enabled_routes: editingWorkflow?.communications.routes.filter((route) => route.enabled).length,
               step_count: editingWorkflow?.recipe_ingredients.length,
@@ -5626,6 +5928,7 @@ function RecipesPage() {
             {
               name: pendingWorkflowValues.name,
               enabled: pendingWorkflowValues.enabled,
+              direct_execution: pendingWorkflowValues.direct_execution_enabled,
               communications_mode: pendingWorkflowValues.communications_mode,
               enabled_routes: pendingWorkflowValues.communications_routes.filter((route) => route.enabled).length,
               step_count: pendingWorkflowValues.recipe_ingredients.length,
@@ -5638,6 +5941,7 @@ function RecipesPage() {
               enabled_routes: "Enabled routes",
               step_count: "Steps",
               clear_timeout_sec: "Resolve wait (sec)",
+              direct_execution: "Direct execution",
             },
           )}
           confirmLabel={editingWorkflow ? "Save recipe" : "Create recipe"}
@@ -5667,9 +5971,10 @@ function RecipesPage() {
 }
 
 function IngredientTemplatesPage() {
+  const canEdit = canManageWorkflows(usePrincipal());
   const actionsQuery = useQuery({
-    queryKey: ["actions"],
-    queryFn: () => apiGet("/api/v1/service-registry/ingredients?limit=500", ingredientRecordArraySchema),
+    queryKey: ["ingredient-status"],
+    queryFn: () => apiGet("/api/v1/service-registry/ingredients/status?limit=500", ingredientStatusRecordArraySchema),
   });
 
   if (actionsQuery.isLoading) {
@@ -5692,7 +5997,7 @@ function IngredientTemplatesPage() {
       >
         {Object.entries(
           actionsQuery.data.reduce<Record<string, typeof actionsQuery.data>>((groups, action) => {
-            const key = action.service_type || action.execution_target || "other";
+            const key = action.service_type;
             groups[key] = groups[key] ? [...groups[key], action] : [action];
             return groups;
           }, {}),
@@ -5710,21 +6015,23 @@ function IngredientTemplatesPage() {
                     <th>Exec</th>
                     <th>Purpose</th>
                     <th>Blocking</th>
-                    <th></th>
+                    {canEdit ? <th /> : null}
                   </tr>
                 </thead>
                 <tbody>
                   {actions.map((action) => (
                     <tr key={action.id}>
                       <td>{action.task_key_template}</td>
-                      <td>{action.service_exec || action.execution_engine}</td>
-                      <td>{action.execution_purpose || action.ingredient_purpose}</td>
+                      <td>{action.service_exec}</td>
+                      <td>{action.ingredient_purpose}</td>
                       <td>{String(action.is_blocking)}</td>
-                      <td>
-                        <Link className="ghost-button" to={`/config/workflows?ingredient=${action.id}`}>
-                          Use in workflow
-                        </Link>
-                      </td>
+                      {canEdit ? (
+                        <td>
+                          <Link className="ghost-button" to={`/config/workflows?ingredient=${action.id}`}>
+                            Use in workflow
+                          </Link>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
@@ -7082,13 +7389,6 @@ function incidentVisibleLabelEntries(order: IncidentTimelineOrderRecord): Array<
   return entries;
 }
 
-function communicationActivityReferenceValue(item: CommunicationActivityRecord): string {
-  if (isTicketingChannel(item.channel)) {
-    return item.ticket_id || "Pending ticket reference";
-  }
-  return item.provider_reference_id || "Pending provider reference";
-}
-
 function CommunicationRouteSection({
   title,
   subtitle,
@@ -7098,7 +7398,7 @@ function CommunicationRouteSection({
 }: {
   title: string;
   subtitle: string;
-  routes: CommunicationActivityRecord[];
+  routes: CommunicationActivityStatusRecord[];
   highlightedCommunicationId?: string;
   emptyMessage: string;
 }) {
@@ -7127,15 +7427,7 @@ function CommunicationRouteSection({
                 </StatusBadge>
               </div>
               <KeyValue label="Destination" value={route.destination || route.channel} />
-              <KeyValue
-                label={isTicketingChannel(route.channel) ? "Ticket number" : "Provider reference"}
-                value={communicationActivityReferenceValue(route)}
-              />
-              <KeyValue label="Operation ID" value={route.operation_id || "-"} />
-              <KeyValue label="Writable" value={route.writable === null || route.writable === undefined ? "-" : String(route.writable)} />
-              <KeyValue label="Reopenable" value={route.reopenable === null || route.reopenable === undefined ? "-" : String(route.reopenable)} />
               <KeyValue label="Last update" value={formatLongDate(route.updated_at)} />
-              <KeyValue label="Last error" value={route.last_error || "-"} />
             </div>
           ))}
         </div>
@@ -7613,6 +7905,9 @@ function resetWorkflowForm(
     description: "",
     enabled: true,
     clear_timeout_sec: "",
+    direct_execution_enabled: false,
+    direct_execution_schema_json: compactJson(EMPTY_DIRECT_INPUT_SCHEMA),
+    edit_step_payload_as_json: false,
     communications_mode: globalCommunicationsConfigured ? "inherit" : "local",
     communications_routes: [],
     recipe_ingredients: [],

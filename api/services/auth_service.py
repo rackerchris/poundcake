@@ -1467,7 +1467,17 @@ def _path_is(path: str, prefix: str) -> bool:
     return path == prefix or path.startswith(f"{prefix}/")
 
 
+def is_direct_recipe_run_path(path: str, method: str) -> bool:
+    if method == "POST":
+        return re.fullmatch(r"/api/v1/recipes/[^/]+/runs", path) is not None
+    if method == "GET":
+        return re.fullmatch(r"/api/v1/recipes/[^/]+/runs/[^/]+", path) is not None
+    return False
+
+
 def _service_only_path(path: str, method: str) -> bool:
+    if is_direct_recipe_run_path(path, method):
+        return True
     if _path_is(path, "/api/v1/internal"):
         return True
     if _path_is(path, "/api/v1/orders") and method != "GET":
@@ -1542,6 +1552,8 @@ def _service_allowed_path(service_type: str | None, path: str, method: str) -> b
     """Return True when an internal service identity may call this control-plane route."""
     normalized = (service_type or "").strip().lower()
     method = method.upper()
+    if is_direct_recipe_run_path(path, method):
+        return normalized in get_settings().direct_recipe_clients
     if normalized == "prep-chef":
         return (
             (path == "/api/v1/orders" and method == "GET")

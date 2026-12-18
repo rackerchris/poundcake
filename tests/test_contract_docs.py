@@ -34,7 +34,7 @@ def test_contract_doc_coverage_map_references_all_contract_sections() -> None:
         "Credential management",
         "Plugin contract",
         "Service registry",
-        "UI contract",
+        "UI and CLI contracts",
         "Scheduled tasks",
         "Communication policy",
         "Helper capabilities",

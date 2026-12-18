@@ -2,6 +2,10 @@
 
 Use [PoundCake Contracts](docs/CONTRACTS.md) as the contract index for design, implementation, and review. Consult its coverage map and check the relevant runtime code and tests when a change crosses a contract boundary.
 
+## Git workflow
+
+Use the [PoundCake Git skill](.agents/skills/poundcake-git/SKILL.md) when committing or pushing. Run `pre-commit run --all-files` from the repository root before each commit and again before each push. Proceed only after the checks pass.
+
 ## Contract skills
 
 Use the relevant repo-local skills when the task matches their descriptions. Read their `SKILL.md` files directly if your agent does not discover skills automatically.

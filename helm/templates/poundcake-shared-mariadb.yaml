@@ -19,7 +19,7 @@ spec:
   name: {{ .Values.secrets.dbName }}
   characterSet: utf8mb4
   collate: utf8mb4_unicode_ci
-{{- $apiWritableTables := list
+{{- $readonlyReadableTables := list
   "alert_suppression_matchers"
   "alert_suppressions"
   "auth_principals"
@@ -35,9 +35,9 @@ spec:
   "suppressed_events"
   "suppression_summaries"
 }}
-{{- $apiReadableTables := $apiWritableTables }}
-{{- $readonlyReadableTables := $apiWritableTables }}
+{{- $apiReadableTables := append $readonlyReadableTables "direct_recipe_runs" }}
 {{- $dbUsers := concat (list
+  (dict "suffix" "api-write-direct-recipe-runs" "username" .Values.secrets.dbApiUser "passwordKey" "DB_API_PASSWORD" "privileges" (list "INSERT" "UPDATE") "table" "direct_recipe_runs")
   (dict "suffix" "migrator" "username" .Values.secrets.dbMigratorUser "passwordKey" "DB_MIGRATOR_PASSWORD" "privileges" (list "ALL PRIVILEGES") "table" "*")
   (dict "suffix" "plugin-registry-service-plugins" "username" .Values.secrets.dbPluginRegistryUser "passwordKey" "DB_PLUGIN_REGISTRY_PASSWORD" "privileges" (list "SELECT" "INSERT" "UPDATE") "table" "service_plugins")
   (dict "suffix" "auth-verifier-service-plugins" "username" .Values.secrets.dbAuthVerifierUser "passwordKey" "DB_AUTH_VERIFIER_PASSWORD" "privileges" (list "SELECT") "table" "service_plugins")
@@ -65,7 +65,7 @@ spec:
 {{- range $table := $apiReadableTables }}
 {{- $dbUsers = append $dbUsers (dict "suffix" (printf "api-read-%s" ($table | replace "_" "-")) "username" $.Values.secrets.dbApiUser "passwordKey" "DB_API_PASSWORD" "privileges" (list "SELECT") "table" $table) }}
 {{- end }}
-{{- range $table := $apiWritableTables }}
+{{- range $table := $readonlyReadableTables }}
 {{- $dbUsers = append $dbUsers (dict "suffix" (printf "api-write-%s" ($table | replace "_" "-")) "username" $.Values.secrets.dbApiUser "passwordKey" "DB_API_PASSWORD" "privileges" (list "INSERT" "UPDATE" "DELETE") "table" $table) }}
 {{- end }}
 {{- range $table := $readonlyReadableTables }}

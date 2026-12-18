@@ -10,13 +10,13 @@ This document is an executable contract index. Each major invariant below must b
 
 | Contract area | Primary coverage |
 | --- | --- |
-| Workflow execution path | `tests/test_control_plane_contract.py`, `tests/test_cook_dispatch.py`, `tests/test_expediter_runner.py`, `tests/test_dishwasher.py`, `tests/test_timer_contract.py`, `tests/test_dish_planner.py`, e2e shell harnesses |
+| Workflow execution path | `tests/test_control_plane_contract.py`, `tests/test_cook_dispatch.py`, `tests/test_direct_recipe_runs.py`, `tests/test_expediter_runner.py`, `tests/test_dishwasher.py`, `tests/test_timer_contract.py`, `tests/test_dish_planner.py`, e2e shell harnesses |
 | Database access | `tests/test_database_access.py`, `tests/test_adapter_db_boundary.py`, `tests/test_database_cleanup.py`, `tests/test_deployment_security.py` |
-| RBAC and endpoint separation | `tests/test_control_plane_contract.py`, `tests/test_auth_integration.py`, `tests/test_auth_service.py`, `tests/test_internal_hmac_auth.py`, `tests/test_webhook_auth.py` |
+| RBAC and endpoint separation | `tests/test_control_plane_contract.py`, `tests/test_auth_integration.py`, `tests/test_auth_service.py`, `tests/test_direct_recipe_runs.py`, `tests/test_internal_hmac_auth.py`, `tests/test_webhook_auth.py` |
 | Credential management | `tests/test_plugin_credentials.py`, `tests/test_external_plugin_credentials_contract.py`, `tests/test_internal_hmac_auth.py`, `tests/test_service_identity.py`, `tests/test_plugin_bootstrap.py` |
 | Plugin contract | `tests/test_plugin_contract.py`, `tests/test_plugin_bootstrap.py`, `tests/test_plugin_capabilities.py`, per-plugin tests under `tests/test_*_plugin.py` |
 | Service registry | `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`, `tests/test_plugin_operations.py`, `tests/test_plugin_bootstrap.py` |
-| UI contract | `tests/test_control_plane_contract.py`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py` |
+| UI and CLI contracts | `tests/test_control_plane_contract.py`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`, `ui/tests/directRecipeApi.test.mjs` |
 | Scheduled tasks | `tests/test_scheduled_tasks_api.py`, `tests/test_dishwasher.py`, `tests/test_control_plane_contract.py`, e2e shell harnesses |
 | Communication policy | `tests/test_communications_policy.py`, `tests/test_dish_planner.py` |
 | Helper capabilities | `tests/test_plugin_capabilities.py`, `tests/test_control_plane_contract.py`, per-plugin helper tests |
@@ -38,7 +38,8 @@ ALL execution MUST follow the singular order pipeline. There are no bypasses.
 
 ### Workflow Invariants
 
-- **Every execution enters through the order pipeline.** Alertmanager webhooks, scheduled plugin work, and manual run requests all surface as orders. No component may execute provider work outside this path.
+- **Every execution enters through the order pipeline.** Alertmanager webhooks, scheduled plugin work, manual run requests, and direct recipe runs all surface as orders. No component may execute provider work outside this path.
+- **A direct order binds to one recipe ID at intake.** Only the scoped recipe run endpoint creates a `direct_recipe` order. Cook resolves its private binding before alert-group or catch-all lookup and plans one dish from eligible recipe-local steps. Alert correlation, suppression, resolving dispatch, and inherited communications apply to their existing order paths. Only the submitting service principal can use the run status endpoint. See [direct recipe execution](DIRECT_RECIPE_EXECUTION.md).
 - **Expediter is the sole outbound gateway.** No component may call `adapter.dispatch`, `adapter.poll`, or `adapter.cancel` directly. Only Expediter invokes plugin adapter workload methods.
 - **Order intake does not execute work.** One-off operator actions may submit manual orders, but order intake must not call Cook, Expediter, dish advancement, or runtime reconciliation locally.
 - **Provider-mutating operator actions are order-backed.** Prometheus reloads, Genestack alert exports, Kubernetes PrometheusRule create/update, suppression lifecycle changes, plugin connection tests, and UI operator actions return order acceptance rather than inline provider execution.
@@ -190,7 +191,7 @@ Coverage: `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`,
 
 ---
 
-## 7. UI Contract
+## 7. UI and CLI Contracts
 
 - UI reporting surfaces must use **status routes** (e.g., `/dishes/status`), not raw routes (e.g., `/dishes`).
 - UI operator reads must not call raw routes like `/api/v1/health`, `/api/v1/dishes?limit=100`, or `/api/v1/stats` for observed state.
@@ -198,8 +199,13 @@ Coverage: `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`,
 - UI must not contain `operatorCredentialInput`, `operatorCredentialKeyIdInput`, or `/credentials` in scheduled task run-now mutations.
 - The UI exposes RBAC policy management at `/config/access` for admin users, using `/api/v1/auth/principals` and `/api/v1/auth/bindings`.
 - UI numeric fields must match API contracts.
+- Reader workflow and ingredient inventories use `/api/v1/recipes/status` and `/api/v1/service-registry/ingredients/status`.
+- The CLI sends its human session to `/api/v1/ready`. The deployment probe is `/readyz`.
+- Suppression mutations return HTTP 202 receipts containing an order ID. Clients show acceptance, and suppression status is reported separately by the status routes.
+- Human recipe authors can configure direct execution in the UI or with the CLI recipe file commands. Human reporting uses order and dish status routes.
+- The CLI and UI sign both direct-run routes using an exported recipe automation credential and omit human sessions. The API requires a recipe grant for new runs and the submitting service identity for status. The browser keeps the signing key in memory while the run page is open. See [direct recipe execution](DIRECT_RECIPE_EXECUTION.md).
 
-Coverage: `tests/test_control_plane_contract.py::test_ui_reporting_surfaces_use_status_routes`, `tests/test_control_plane_contract.py::test_ui_plugin_connection_test_uses_only_saved_adapter_state`, `tests/test_control_plane_contract.py::test_ui_form_numeric_values_match_api_contracts`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`.
+Coverage: `tests/test_control_plane_contract.py::test_ui_reporting_surfaces_use_status_routes`, `tests/test_control_plane_contract.py::test_ui_plugin_connection_test_uses_only_saved_adapter_state`, `tests/test_control_plane_contract.py::test_ui_form_numeric_values_match_api_contracts`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`, `tests/test_direct_recipe_runs.py`, `ui/tests/directRecipeApi.test.mjs`.
 
 ---
 

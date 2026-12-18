@@ -84,6 +84,7 @@ def get_plugin_operation_async_database_url() -> str:
 engine = create_async_engine(
     get_async_database_url(),
     echo=settings.database_echo,
+    hide_parameters=True,
     pool_pre_ping=True,  # Validates connections before using them
     pool_size=10,
     max_overflow=20,

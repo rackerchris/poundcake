@@ -67,6 +67,27 @@ def test_document_to_create_payload_resolves_active_templates() -> None:
     assert payload.recipe_ingredients[0].ingredient_id == 9
 
 
+def test_workflow_document_preserves_direct_execution_and_distinguishes_an_omission() -> None:
+    import yaml
+
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    for config in ({"enabled": True, "input_schema": schema}, None):
+        document = RepoWorkflowDocument(
+            name="utility", recipe_ingredients=[], direct_execution=config
+        )
+        raw = yaml.safe_load(dump_workflow_document(document))
+        assert raw["direct_execution"] == config
+        payload = _document_to_create_payload(load_workflow_document(raw), ingredients=[])
+        assert "direct_execution" in payload.model_fields_set
+        assert payload.model_dump()["direct_execution"] == config
+
+    old_document = RepoWorkflowDocument(name="legacy", recipe_ingredients=[])
+    raw = yaml.safe_load(dump_workflow_document(old_document))
+    assert "direct_execution" not in raw
+    payload = _document_to_create_payload(load_workflow_document(raw), ingredients=[])
+    assert "direct_execution" not in payload.model_fields_set
+
+
 def test_collect_workflow_export_files_skips_recipes_without_steps() -> None:
     ingredient = SimpleNamespace(
         service_type="k8s",

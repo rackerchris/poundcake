@@ -65,6 +65,12 @@ ROUTE_SURFACE_ENTRIES: tuple[RouteSurfaceEntry, ...] = (
     ),
     RouteSurfaceEntry(
         "GET",
+        "/api/v1/recipes/{recipe_id}/runs/{order_id}",
+        RouteSurface.REPORTING_STATUS,
+        "service",
+    ),
+    RouteSurfaceEntry(
+        "GET",
         "/api/v1/recipes/{recipe_id}/ingredient-status",
         RouteSurface.REPORTING_STATUS,
         "reader",
@@ -111,6 +117,9 @@ ROUTE_SURFACE_ENTRIES: tuple[RouteSurfaceEntry, ...] = (
     ),
     RouteSurfaceEntry("GET", "/api/v1/recipes/", RouteSurface.CONFIGURATION_EDITOR, "operator"),
     RouteSurfaceEntry("POST", "/api/v1/recipes/", RouteSurface.CONFIGURATION_EDITOR, "operator"),
+    RouteSurfaceEntry(
+        "POST", "/api/v1/recipes/{recipe_id}/runs", RouteSurface.INTERNAL_RUNTIME, "service"
+    ),
     RouteSurfaceEntry(
         "GET", "/api/v1/recipes/{recipe_id}", RouteSurface.CONFIGURATION_EDITOR, "operator"
     ),

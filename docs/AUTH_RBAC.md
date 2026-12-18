@@ -278,8 +278,14 @@ Allowed service routes:
 | `prep-chef` | `GET /api/v1/orders`, `POST /api/v1/cook/orders/{order_id}`, `GET /api/v1/plugins/prep-chef` |
 | `execution-runner` | `GET /api/v1/dish-ingredients/execution-pending`, `POST /api/v1/dish-ingredients/{id}/execution-claim`, `POST /api/v1/dish-ingredients/{id}/execution-release`, `POST /api/v1/dish-ingredients/{id}/reconcile`, `POST /api/v1/expediter/execute/{dish_ingredient_id}`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/execution-runner` |
 | `timer` | `GET /api/v1/dish-ingredients/in-flight`, `GET /api/v1/dish-ingredients/cancel-requested`, `GET /api/v1/dishes/{dish_id}/ingredients`, `POST /api/v1/dish-ingredients/{id}/poll-claim`, `POST /api/v1/dish-ingredients/{id}/poll-release`, `POST /api/v1/dish-ingredients/{id}/reconcile`, `GET /api/v1/expediter/status/*`, `POST /api/v1/expediter/cancel/*`, `POST /api/v1/cook/dishes/{dish_id}/advance`, `GET /api/v1/plugins/timer` |
-| `dishwasher` | `GET /api/v1/plugins`, `GET /api/v1/plugins/dishwasher`, `GET/POST/PATCH /api/v1/service-registry*`, `GET/POST/PUT/PATCH /api/v1/recipes*`, `GET/POST/PATCH /api/v1/scheduled-tasks*`, `POST /api/v1/orders` |
+| `dishwasher` | `GET /api/v1/plugins`, `GET /api/v1/plugins/dishwasher`, `GET/POST/PATCH /api/v1/service-registry*`, `GET/POST/PUT/PATCH /api/v1/recipes*` except automation run routes, `GET/POST/PATCH /api/v1/scheduled-tasks*`, `POST /api/v1/orders` |
 | `credential-manager` | `GET /api/v1/plugins`, `GET /api/v1/plugins/credential-manager` |
+| Configured `recipe-automation-*` | `POST /api/v1/recipes/{recipe_id}/runs` with a recipe grant for new runs, `GET /api/v1/recipes/{recipe_id}/runs/{order_id}` for owned runs |
+
+Recipe automation requires an enabled service principal and the `poundcake_control_plane`
+HMAC scope. Ownership and idempotency use the registered service principal ID.
+Credential rotation and grant changes preserve owner polling and matching retries
+while the principal retains automation route access. See [direct recipe execution](DIRECT_RECIPE_EXECUTION.md#provision-a-client).
 
 External provider plugins do not receive inbound internal API authority by default. They execute through Expediter and return results through plugin adapter calls, not by calling PoundCake internal workflow routes directly.
 

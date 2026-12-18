@@ -14,7 +14,7 @@ const numberRecordSchema = z.record(z.string(), z.number());
 const repoSyncExportValueSchema = z.union([z.string(), z.number(), z.null()]);
 const pluginHealthStatusSchema = z.enum(["unknown", "initializing", "healthy", "degraded", "failed", "disabled"]);
 const pluginTierSchema = z.enum(["community", "supported"]);
-const orderTypeSchema = z.enum(["webhook_alert", "scheduled_task", "manual"]);
+const orderTypeSchema = z.enum(["webhook_alert", "scheduled_task", "manual", "direct_recipe"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -867,12 +867,42 @@ export const recipeIngredientStatusRecordSchema = strictObject({
 export type RecipeIngredientStatusRecord = z.infer<typeof recipeIngredientStatusRecordSchema>;
 export const recipeIngredientStatusRecordArraySchema = z.array(recipeIngredientStatusRecordSchema);
 
+const directExecutionConfigSchema = strictObject({
+  enabled: z.boolean(),
+  input_schema: unknownRecordSchema,
+});
+
+export const directRecipeRunReceiptSchema = strictObject({
+  order_id: z.number().int(),
+  recipe_id: z.number().int(),
+  req_id: z.string(),
+  status_url: z.string(),
+});
+export type DirectRecipeRunReceipt = z.infer<typeof directRecipeRunReceiptSchema>;
+
+export const directRecipeRunStatusSchema = directRecipeRunReceiptSchema.extend({
+  state: z.enum(["queued", "running", "succeeded", "failed", "errored", "timeout", "canceled"]),
+  submitted_at: z.string(),
+  updated_at: z.string(),
+  finished_at: z.string().nullable().optional(),
+  error_code: z.enum([
+    "recipe_unavailable",
+    "invalid_plan",
+    "execution_failed",
+    "execution_error",
+    "execution_timeout",
+    "execution_canceled",
+  ]).nullable().optional(),
+});
+export type DirectRecipeRunStatus = z.infer<typeof directRecipeRunStatusSchema>;
+
 export const recipeRecordSchema = strictObject({
   id: z.number().int(),
   name: z.string(),
   description: z.string().nullable().optional(),
   enabled: z.boolean(),
   clear_timeout_sec: z.number().nullable().optional(),
+  direct_execution: directExecutionConfigSchema.nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
   deleted: z.boolean(),
@@ -998,7 +1028,8 @@ export const recipeStepRequestSchema = strictObject({
   expected_duration_sec_override: z.number().int().positive().nullable().optional(),
   service_exec_timeout: z.number().int().positive().nullable().optional(),
   timeout_duration_sec_override: z.number().int().positive().nullable().optional(),
-  run_phase: z.string().optional(),
+  service_exec_expected_outcome: z.unknown().optional(),
+  run_phase: z.enum(["firing", "resolving", "both"]).optional(),
   run_condition: z.string().optional(),
 });
 
@@ -1008,9 +1039,10 @@ export const recipeCommunicationsRequestSchema = strictObject({
 });
 
 export const recipeCreateRequestSchema = strictObject({
-  name: z.string().min(1),
+  name: z.string().min(1).max(255),
   description: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
+  direct_execution: directExecutionConfigSchema.nullable().optional(),
   clear_timeout_sec: z.number().int().positive().nullable().optional(),
   recipe_ingredients: z.array(recipeStepRequestSchema).min(1),
   communications: recipeCommunicationsRequestSchema.optional(),

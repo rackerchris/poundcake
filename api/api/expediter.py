@@ -17,6 +17,7 @@ from api.models.models import Dish, DishIngredient, Order, ServicePlugin
 from api.schemas.schemas import (
     ExecutionEnvelopeResponse,
 )
+from api.services.order_types import exclude_direct_recipe_orders
 from api.services.plugin_orchestrator import ExecutionOrchestrator, get_execution_orchestrator
 from api.plugins.state import (
     EXPEDITER_RUNNER_RECEIPT_PREFIX,
@@ -441,7 +442,9 @@ async def _prior_bakery_ticket_id(
 ) -> str | None:
     if order_id is None:
         return None
-    result = await db.execute(select(Order.fingerprint).where(Order.id == order_id))
+    result = await db.execute(
+        select(Order.fingerprint).where(Order.id == order_id, exclude_direct_recipe_orders())
+    )
     fingerprint = result.scalars().first()
     if not fingerprint:
         return None
@@ -452,6 +455,7 @@ async def _prior_bakery_ticket_id(
         .where(
             Order.fingerprint == fingerprint,
             Order.id != order_id,
+            exclude_direct_recipe_orders(),
             DishIngredient.deleted.is_(False),
             DishIngredient.service_type == "bakery",
             DishIngredient.service_exec_status.in_(TERMINAL_EXECUTION_STATUSES),

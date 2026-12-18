@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from shared.types import JSONObject
-
+from typing import get_args
 
 import click
 
+from api.types import OrderScope, OrderType
 from cli.client import PoundCakeClientError
 from cli.commands.common import get_client, get_output_format
 from cli.utils import filter_by_search, print_error, print_output, render_sections, to_plain_data
+from shared.types import JSONObject
 
 
 def _dish_rows(rows: list[JSONObject]) -> list[JSONObject]:
@@ -119,8 +120,10 @@ def dishes() -> None:
     default=None,
     help="Client-side search across recipe, order id, and run phase",
 )
-@click.option("--limit", type=int, default=100, show_default=True)
-@click.option("--offset", type=int, default=0, show_default=True)
+@click.option("--limit", type=click.IntRange(1, 1000), default=100, show_default=True)
+@click.option("--offset", type=click.IntRange(min=0), default=0, show_default=True)
+@click.option("--order-scope", type=click.Choice(get_args(OrderScope)), default=None)
+@click.option("--order-type", type=click.Choice(get_args(OrderType)), default=None)
 @click.pass_context
 def list_dishes(
     ctx: click.Context,
@@ -130,6 +133,8 @@ def list_dishes(
     search: str | None,
     limit: int,
     offset: int,
+    order_scope: OrderScope | None,
+    order_type: OrderType | None,
 ) -> None:
     """List dishes."""
     client = get_client(ctx)
@@ -140,6 +145,8 @@ def list_dishes(
             order_id=order_id,
             limit=limit,
             offset=offset,
+            order_scope=order_scope,
+            order_type=order_type,
         )
         if phase:
             rows = [item for item in rows if str(item.run_phase or "") == phase]

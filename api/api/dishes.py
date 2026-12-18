@@ -36,6 +36,8 @@ from api.services.dish_planner import (
     build_step_task_key,
 )
 from api.services.order_types import (
+    exclude_direct_recipe_orders,
+    is_direct_recipe_order,
     require_order_type,
     order_matches_filters,
 )
@@ -452,9 +454,23 @@ def _status_result_summary(outcome: dict[str, Any]) -> dict[str, Any] | None:
     return summary or None
 
 
-def _serialize_admin_dish_ingredient_history(record: DishIngredient) -> DishIngredientResponse:
+def _dish_is_direct(dish: Dish) -> bool:
+    return is_direct_recipe_order(getattr(getattr(dish, "order", None), "raw_data", None))
+
+
+def _serialize_admin_dish_ingredient_history(
+    record: DishIngredient, *, direct_run: bool = False
+) -> DishIngredientResponse:
     """Return full runtime evidence for admins with secret-like nested keys redacted."""
     payload = DishIngredientResponse.model_validate(record).model_dump(mode="python")
+    if direct_run:
+        for key in (
+            "service_payload",
+            "service_exec_actual_outcome",
+            "service_exec_error",
+            "service_exec_id",
+        ):
+            payload[key] = None
     payload["service_exec_error"] = _sanitize_status_string(
         str(payload.get("service_exec_error") or "")
     )
@@ -474,12 +490,13 @@ def _serialize_dish_ingredient_status(
     record: DishIngredient,
     *,
     recipe_step_lookup: dict[str, RecipeIngredient] | None = None,
+    direct_run: bool = False,
 ) -> DishIngredientStatusResponse:
     """Return the operator-safe runtime status without payloads or plugin-private fields."""
     recipe_ingredient = _resolve_recipe_ingredient(record, recipe_step_lookup)
     ingredient = getattr(recipe_ingredient, "ingredient", None)
     parameters = _status_parameters(record)
-    outcome = _status_outcome(record)
+    outcome = {} if direct_run else _status_outcome(record)
     payload = {
         "id": record.id,
         "dish_id": record.dish_id,
@@ -559,7 +576,9 @@ async def _dish_ingredient_history_for_dish(
     *,
     dish_id: int,
 ) -> list[DishIngredientResponse]:
-    result = await db.execute(select(Dish).where(Dish.id == dish_id))
+    result = await db.execute(
+        select(Dish).options(joinedload(Dish.order)).where(Dish.id == dish_id)
+    )
     dish = result.scalars().first()
     if not dish:
         raise HTTPException(status_code=404, detail="Dish not found")
@@ -575,8 +594,10 @@ async def _dish_ingredient_history_for_dish(
             DishIngredient.id.asc(),
         )
     )
+    direct_run = _dish_is_direct(dish)
     return [
-        _serialize_admin_dish_ingredient_history(record) for record in rows_result.scalars().all()
+        _serialize_admin_dish_ingredient_history(record, direct_run=direct_run)
+        for record in rows_result.scalars().all()
     ]
 
 
@@ -604,8 +625,10 @@ async def _dish_ingredient_history_for_order(
             DishIngredient.id.asc(),
         )
     )
+    direct_run = is_direct_recipe_order(getattr(order, "raw_data", None))
     return [
-        _serialize_admin_dish_ingredient_history(record) for record in rows_result.scalars().all()
+        _serialize_admin_dish_ingredient_history(record, direct_run=direct_run)
+        for record in rows_result.scalars().all()
     ]
 
 
@@ -737,9 +760,10 @@ async def list_dish_ingredient_status(
     result = await db.execute(
         select(Dish)
         .options(
+            joinedload(Dish.order),
             joinedload(Dish.recipe)
             .joinedload(Recipe.recipe_ingredients)
-            .joinedload(RecipeIngredient.ingredient)
+            .joinedload(RecipeIngredient.ingredient),
         )
         .where(Dish.id == dish_id)
     )
@@ -771,8 +795,11 @@ async def list_dish_ingredient_status(
         list(records),
         recipe_step_lookup=recipe_step_lookup,
     )
+    direct_run = _dish_is_direct(dish)
     return [
-        _serialize_dish_ingredient_status(record, recipe_step_lookup=recipe_step_lookup)
+        _serialize_dish_ingredient_status(
+            record, recipe_step_lookup=recipe_step_lookup, direct_run=direct_run
+        )
         for record, _recipe_ingredient in collapsed
     ]
 
@@ -790,9 +817,10 @@ async def list_dish_ingredients(
     result = await db.execute(
         select(Dish)
         .options(
+            joinedload(Dish.order),
             joinedload(Dish.recipe)
             .joinedload(Recipe.recipe_ingredients)
-            .joinedload(RecipeIngredient.ingredient)
+            .joinedload(RecipeIngredient.ingredient),
         )
         .where(Dish.id == dish_id)
     )
@@ -826,8 +854,9 @@ async def list_dish_ingredients(
     )
     auth_context = getattr(request.state, "auth_context", None)
     if getattr(auth_context, "role", None) != "service":
+        direct_run = _dish_is_direct(dish)
         return [
-            _serialize_admin_dish_ingredient_history(record)
+            _serialize_admin_dish_ingredient_history(record, direct_run=direct_run)
             for record, _recipe_ingredient in collapsed
         ]
     return [
@@ -955,6 +984,7 @@ async def list_cancel_requested_dish_ingredients(
         Dish.processing_status.in_(("new", "processing", "finalizing")),
         Order.alert_status == "resolved",
         Order.processing_status == "resolving",
+        exclude_direct_recipe_orders(),
     )
     segment_result = await db.execute(
         select(DishIngredient)

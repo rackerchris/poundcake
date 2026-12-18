@@ -12,6 +12,7 @@ from api.services.database_access import (
     app_database_session,
     principal_for_internal_service,
 )
+from api.services.order_types import exclude_direct_recipe_orders
 from api.types import JSONObject
 
 ADAPTER_RUNTIME_PRINCIPAL = principal_for_internal_service("api")
@@ -81,7 +82,7 @@ async def get_bakery_ticket_context(
     }
 
     async with app_database_session(ADAPTER_RUNTIME_PRINCIPAL, "app:data-read") as db:
-        order_query = select(Order)
+        order_query = select(Order).where(exclude_direct_recipe_orders())
         if order_id is not None:
             order_query = order_query.where(Order.id == order_id)
         if normalized_req_id:
@@ -102,7 +103,11 @@ async def get_bakery_ticket_context(
         if ingredient_req_ids:
             ingredient_query = (
                 select(DishIngredient)
-                .where(DishIngredient.req_id.in_(ingredient_req_ids))
+                .join(Dish, Dish.id == DishIngredient.dish_id)
+                .outerjoin(Order, Order.id == Dish.order_id)
+                .where(
+                    DishIngredient.req_id.in_(ingredient_req_ids), exclude_direct_recipe_orders()
+                )
                 .order_by(DishIngredient.updated_at.desc())
             )
             ingredients = (await db.execute(ingredient_query.limit(limit))).scalars().all()
@@ -110,7 +115,11 @@ async def get_bakery_ticket_context(
         dishes: list[Dish] = []
         has_scoping_criteria = any([order_id is not None, normalized_req_id, normalized_ticket_id])
         if order_ids or normalized_req_id or not has_scoping_criteria:
-            dish_query = select(Dish)
+            dish_query = (
+                select(Dish)
+                .outerjoin(Order, Order.id == Dish.order_id)
+                .where(exclude_direct_recipe_orders())
+            )
             if order_ids:
                 dish_query = dish_query.where(
                     or_(Dish.order_id.in_(order_ids), Dish.req_id.in_(req_ids))

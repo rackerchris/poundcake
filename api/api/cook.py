@@ -50,7 +50,7 @@ from api.schemas.schemas import (
     CookSegmentMetadata,
     OrderDispatchResponse,
 )
-from api.services.order_types import order_is_subject_to_alert_suppressions
+from api.services.order_types import is_direct_recipe_order, order_is_subject_to_alert_suppressions
 from api.services.suppression_service import (
     find_first_matching_suppression,
     normalize_utc_datetime,
@@ -335,7 +335,9 @@ async def _advance_dish(
             db_dish.completed_at = completed_at
             db_dish.run_time_secs = runtime_seconds(db_dish.started_at, completed_at)
             db_dish.error_message = error
-            await _apply_terminal_runtime_outputs(db, db_dish)
+            order = await db.get(Order, db_dish.order_id) if db_dish.order_id else None
+            if order is None or not is_direct_recipe_order(order.raw_data):
+                await _apply_terminal_runtime_outputs(db, db_dish)
             group_name = await _dish_group_name(db, db_dish.order_id)
             work_execution_time = _total_work_execution_time_secs(segment_input)
             record_dish_wall_time(
@@ -760,6 +762,15 @@ async def _finalize_order_for_dish(
         return False
 
     now = utc_now_db()
+    if is_direct_recipe_order(order.raw_data):
+        order.processing_status = terminal_status
+        order.is_active = False
+        order.ends_at = order.updated_at = now
+        record_order_lifetime(
+            order.alert_group_name, terminal_status, runtime_seconds(order.created_at, now)
+        )
+        return False
+
     current_phase = (dish.run_phase or "").lower()
     alert_resolved = (order.alert_status or "").lower() == "resolved"
     if current_phase == "firing" and alert_resolved:

@@ -1,10 +1,10 @@
 # Direct recipe execution
 
-Status — Proposed design, reviewed against the [PoundCake contracts](CONTRACTS.md)
+This feature follows the [PoundCake contracts](CONTRACTS.md).
 
 ## Goal
 
-Let scoped automation clients submit an existing PoundCake recipe for asynchronous execution. Alertmanager, scheduled work, and direct API calls are entry points into the same order pipeline. The direct API binds an order to a recipe ID at intake and leaves planning, provider execution, and reconciliation with the existing workers.
+Scoped automation clients can submit an existing PoundCake recipe for asynchronous execution. Alertmanager, scheduled work, manual requests, and direct API calls enter the same order pipeline. The direct API binds an order to a recipe ID at intake and leaves planning, provider execution, and reconciliation with the existing workers.
 
 Dishwasher already inserts scheduled work through the service-only order endpoint. Cook currently selects recipes using the order's `alert_group_name` and can select a catch-all recipe. Direct execution reuses the worker queue with an explicit recipe binding and a one-run lifecycle. See [Dishwasher injection](../kitchen/dishwasher.py), [Cook dispatch](../api/api/orders.py), and the [architecture](ARCHITECTURE.md).
 
@@ -14,7 +14,7 @@ Dishwasher already inserts scheduled work through the service-only order endpoin
 
 `POST /api/v1/recipes/{recipe_id}/runs`
 
-The request uses the existing internal HMAC signing protocol and includes an `Idempotency-Key` header of 1–128 visible ASCII characters. The JSON body requires an `inputs` object and rejects other top-level fields. A recipe with zero inputs accepts `{"inputs": {}}`.
+The request uses internal HMAC and includes a signed `Idempotency-Key` header of 1–128 visible ASCII characters. The JSON body requires an `inputs` object and rejects other top-level fields. A recipe with zero inputs accepts `{"inputs": {}}`.
 
 ```json
 {
@@ -89,6 +89,60 @@ Extend the existing Service Identity Manager bootstrap to provision a separate e
 
 Register both exact method and path rules in the route inventory and service allowlist. Resolve them before generic recipe rules, explicitly excluding them from Dishwasher's recipe prefix access. Reject human sessions, Alertmanager credentials, existing worker identities, external adapter identities, and the synthetic admin context used with auth disabled. Apply the status schema guard to the owner-only GET and preserve reader access to the existing human reporting endpoints. Update the route inventory, RBAC documentation, and contract tests in the implementation. See [RBAC](AUTH_RBAC.md), the [route inventory](../api/services/route_surface_contract.py), and [HMAC authentication](../api/api/auth.py).
 
+### Provision a client
+
+Enable authentication and configure a service type beginning with `recipe-automation-` for each client. Helm passes `auth.directRecipeClients` to the API and Service Identity Manager bootstrap. For other deployments, supply the equivalent JSON map in `POUNDCAKE_DIRECT_RECIPE_CLIENTS` and run the service identity bootstrap.
+
+```yaml
+auth:
+  enabled: true
+  directRecipeClients:
+    recipe-automation-inventory: [27]
+```
+
+From an environment with the Service Identity Manager database identity, its credential encryption key, and the same client configuration, export the provisioned credential to a new file. Deliver the file through your credential store.
+
+```sh
+python -m api.scripts.bootstrap_service_identities \
+  --export-client recipe-automation-inventory --output inventory-hmac.json
+```
+
+The file contains `hmac_key_id` and `hmac_secret` and is created with owner-only permissions. Use `--rotate` with a new output path to replace the signing secret while retaining run ownership. Set a client's grant list to `[]` to retain owner polling and matching retries. Remove its entry or disable its service principal to revoke route access.
+
+### Submit and check runs from the CLI or UI
+
+Pass the exported credential to each CLI command. The inputs file contains the JSON object for the selected recipe. Omit it to submit an empty object.
+
+```sh
+poundcake --format json recipes run 27 \
+  --credential-file inventory-hmac.json \
+  --idempotency-key inventory-2026-12-18 \
+  --inputs-file inventory-inputs.json
+
+poundcake --format json recipes run-status 27 41 \
+  --credential-file inventory-hmac.json
+```
+
+Use the order ID from the acceptance receipt in place of `41`. Reuse the same key, recipe ID, and inputs when retrying a submission.
+
+In the UI, sign in as an operator or admin and open **Workflows → Direct recipe runs** over HTTPS or on localhost. Import the exported credential, enter the recipe ID and inputs, then select **Submit run**. The receipt fills in the recipe and order IDs for **Check status**. To look up an earlier run, enter its IDs in **Run status** and import the credential for the original submitting identity. Clear the idempotency key before starting a new run. The UI keeps the signing key in memory for the lifetime of the page.
+
+Both clients sign each request with the provisioned automation identity. A submission requires the recipe grant. Status requires the submitting identity, including after its recipe grant is removed. The CLI does not send a human session token on these routes. The UI session gates access to the page, and the browser sends the signed API requests without the session cookie.
+
+### Sign requests
+
+On submission, pass the idempotency key to [`build_internal_hmac_headers`](../shared/internal_hmac.py) with the HTTP method, path, exact body bytes, and exported key. Clients implementing the protocol append a newline followed by `Idempotency-Key:` and the exact header value to the existing signing payload. Add the JSON content type to submissions. Sign each poll using its own timestamp and nonce and an empty body.
+
+```python
+body = b'{"inputs":{"region":"us-central","include_inactive":false}}'
+path = "/api/v1/recipes/27/runs"
+headers = build_internal_hmac_headers(
+    key_id=credential["hmac_key_id"], secret=credential["hmac_secret"],
+    method="POST", url_or_path=path, body=body, idempotency_key=submission_key,
+)
+headers["Content-Type"] = "application/json"
+```
+
 ## Recipe opt-in and inputs
 
 Add optional `direct_execution` configuration to authorable recipes. Existing recipes start opted out. Keep platform-managed health, sync, and operator-action recipes on their existing entry points. Preserve the configuration across recipe create, update, and Git import/export. Omitted configuration on updates preserves the existing setting, including when importing older workflow documents. An explicit disable rejects new submissions and any queued run that Cook has yet to plan.
@@ -110,9 +164,9 @@ direct_execution:
 
 Validate the schema when the recipe is saved, using the existing JSON Schema validation support. Require an object schema that rejects undeclared input fields and resolves any references locally. Validate the submitted values at intake without coercion.
 
-Expose the accepted values to recipe-authored payload templates as `{{ run.inputs.region }}`. A whole-value reference preserves the JSON type. The recipe defines the provider operation and decides where those inputs enter its payload. Run inputs may populate payload values only. Service identity, operation selection, credential selection, and schedule settings remain under the existing authoring and control-plane contracts. Recipe save-time validation checks input references against the declaration. Cook rejects missing references and validates every hydrated payload against the ingredient and plugin-owned operation schemas before dispatching any step. For recipes that also run from alerts or schedules, use an explicit recipe-authored fallback wherever a shared step needs a direct input. Include those paths in authoring validation and regression tests. See [recipe validation](../api/api/recipes.py) and the [dish planner](../api/services/dish_planner.py).
+Expose the accepted values to ordinary recipe step payloads with references such as `{{ run.inputs.region | default "us-central" }}`. A whole-value reference preserves the JSON type. Each reference requires a JSON fallback because an opted-in recipe remains eligible for its existing entry points. The same fallback applies when a direct request omits an optional input. Recipe save-time validation checks the declared input paths and validates the payload with its defaults against the ingredient and plugin-owned operation schemas. Cook validates the hydrated values again before dispatching any step. Service identity, operation selection, credential selection, schedule settings, and managed communications routing keep their existing authoring and control-plane contracts. See [recipe validation](../api/api/recipes.py) and the [dish planner](../api/services/dish_planner.py).
 
-An opted-in recipe must have at least one step eligible for direct execution. Direct runs execute the recipe's existing `firing` and `both` steps under their normal run conditions and ordering, including eligible managed local communication steps compiled by the existing communications policy path. Continue to reject arbitrary communication ingredients in recipe workflow writes. Recipe authors should be able to identify resolving-only steps during authoring because direct execution never enters a resolving phase.
+An opted-in recipe must have at least one `firing` or `both` step with `run_condition: always`. Direct runs use a single firing phase and run eligible recipe-local steps in their configured order. Existing managed local communication routes create resolving steps. Direct runs skip those steps and inherited global communications.
 
 ## Cook recipe lookup and lifecycle
 
@@ -123,7 +177,7 @@ An opted-in recipe must have at least one step eligible for direct execution. Di
 
 Legacy order fields required for storage or serialization are compatibility data for this path. Intake must not call Cook, the dish planner, Expediter, adapter code, or reconciliation handlers. Cook owns planning and payload hydration, Expediter Runner claims and executes via Expediter, and Timer polls or cancels provider work through Expediter.
 
-The existing [reader incident timeline](../api/api/orders.py) includes raw alert context even though the contract index describes reporting surfaces as redacted. Keep the new run record private to intake, the owner status projection, and the planning path. Add coverage for the legacy timeline to catch accidental leakage of direct-run inputs or idempotency data.
+Keep the run record private to API intake, owner status, and planning. Human reporting can show direct-run lifecycle and step status. Direct orders expose only their classification in timeline context, and direct steps omit hydrated payloads, provider output, receipts, and provider error text from human reports. Workers receive the runtime payload through their existing service routes. Existing SQL permissions on dish ingredient runtime data still apply to hydrated payloads.
 
 ## Implementation plan
 
