@@ -5,12 +5,9 @@
 PoundCake stores application state in MariaDB/MySQL and uses split startup jobs
 with separate database principals for database readiness, persona/user
 reconciliation, plugin registration, service-identity provisioning, and
-adapter-credential provisioning. The Helm startup path no longer runs a
-separate migration job.
-
-This deserves a standalone doc because database mode, startup-job authoring,
-Helm startup behavior, and local troubleshooting cut across both operator and
-developer workflows.
+adapter-credential provisioning. Helm runs separate legacy migration and
+schema bootstrap jobs before applying runtime grants and provisioning the
+registry and credentials.
 
 ## Runtime Database Model
 
@@ -95,7 +92,10 @@ The Helm startup flow splits database and startup authority into distinct jobs:
 
 ```bash
 wait for MariaDB service readiness
-reconcile MariaDB users and grants
+reconcile MariaDB users and pre-migration grants
+run legacy schema migration
+python3 -m api.scripts.bootstrap_schema
+apply runtime grants
 python3 -m api.scripts.bootstrap_plugin_registry
 python3 -m api.scripts.bootstrap_service_identities
 python3 -m api.scripts.bootstrap_adapter_credentials
@@ -103,7 +103,7 @@ python3 -m api.scripts.bootstrap_adapter_credentials
 
 This means startup is still release-gating, but the work is privilege-separated:
 
-- database readiness and user/grant reconciliation run before application bootstrap
+- database readiness, user reconciliation, schema initialization, and runtime grants run before plugin registry bootstrap
 - plugin registry bootstrap runs without credential encryption keys
 - service identity bootstrap runs only with the service-identity encryption key
 - adapter credential bootstrap runs only with the plugin credential encryption key
@@ -113,7 +113,7 @@ Dishwasher remains the only authority for manifest-driven sync into `ingredients
 The API and workers use the same database URL shape as the startup jobs:
 
 ```text
-mysql+pymysql://$(DB_API_USER):$(DB_API_PASSWORD)@<database-host>:3306/$(DB_NAME)
+mysql+pymysql://<persona-user>:<persona-password>@<database-host>:3306/<database-name>
 ```
 
 ## Developer Change Notes
@@ -139,16 +139,18 @@ After Helm install or upgrade:
 ```bash
 kubectl -n poundcake rollout status deploy/poundcake-api --timeout=300s
 kubectl -n poundcake logs job/poundcake-mariadb-users
+kubectl -n poundcake logs job/poundcake-legacy-schema-migrate
+kubectl -n poundcake logs job/poundcake-bootstrap-schema
+kubectl -n poundcake logs job/poundcake-mariadb-grants
 kubectl -n poundcake logs job/poundcake-bootstrap-plugin-registry
 kubectl -n poundcake logs job/poundcake-bootstrap-service-identity
 kubectl -n poundcake logs job/poundcake-bootstrap-adapter-credentials
-kubectl -n poundcake exec deploy/poundcake-api -- printenv | grep POUNDCAKE_DATABASE_URL
 ```
 
-Check API health:
+Check API health with an authenticated reader session.
 
 ```bash
-curl -fsS https://poundcake.example.com/api/v1/health
+cakectl --url https://poundcake.example.com health-status
 ```
 
 The health response should report the database component as healthy after the

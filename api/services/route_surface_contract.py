@@ -179,9 +179,6 @@ ROUTE_SURFACE_ENTRIES: tuple[RouteSurfaceEntry, ...] = (
         "GET", "/api/v1/observability/activity", RouteSurface.CONFIGURATION_EDITOR, "reader"
     ),
     RouteSurfaceEntry(
-        "GET", "/api/v1/communications/activity", RouteSurface.CONFIGURATION_EDITOR, "reader"
-    ),
-    RouteSurfaceEntry(
         "GET", "/api/v1/communications/policy", RouteSurface.CONFIGURATION_EDITOR, "reader"
     ),
     RouteSurfaceEntry(
@@ -311,6 +308,9 @@ ROUTE_SURFACE_ENTRIES: tuple[RouteSurfaceEntry, ...] = (
         "/api/v1/suppressions/{suppression_id}/cancel",
         RouteSurface.CONFIGURATION_EDITOR,
         "operator",
+    ),
+    RouteSurfaceEntry(
+        "GET", "/api/v1/communications/activity", RouteSurface.ADMIN_OBSERVABILITY, "admin"
     ),
     RouteSurfaceEntry(
         "GET",

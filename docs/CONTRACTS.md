@@ -19,6 +19,7 @@ This document is an executable contract index. Each major invariant below must b
 | UI and CLI contracts | `tests/test_control_plane_contract.py`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`, `ui/tests/directRecipeApi.test.mjs` |
 | Scheduled tasks | `tests/test_scheduled_tasks_api.py`, `tests/test_dishwasher.py`, `tests/test_control_plane_contract.py`, e2e shell harnesses |
 | Communication policy | `tests/test_communications_policy.py`, `tests/test_dish_planner.py` |
+| Communication activity access and projections | `tests/test_control_plane_contract.py`, `tests/test_auth_integration.py`, `tests/test_observability.py`, `tests/test_cli_contract_parity.py` |
 | Helper capabilities | `tests/test_plugin_capabilities.py`, `tests/test_control_plane_contract.py`, per-plugin helper tests |
 
 ---
@@ -67,7 +68,7 @@ Protected database work is exposed through PoundCake helper operations that chec
 - **Credential Manager database URL is required**, not optional. The system is not designed to run without it.
 - **Plugin operation database URL is required** for adapter-mediated recipe/ingredient/scheduled-task database operations. Adapter database work must go through `api.services.plugin_operations`, not raw app sessions.
 - **Application data sessions are centralized.** Production modules must not import or use `SessionLocal` directly outside `api.core.database`, `api.services.database_access`, and bootstrap script boundaries.
-- **Database capabilities are enforced through a capability matrix.** The seven capabilities (`adapter-credential:read/write`, `service-identity:read-own/write`, `service-plugin:read/update-status`, `migration:apply`, `app:data-read/write`) are granted based on role or service type.
+- **Database capabilities are enforced through a capability matrix.** The matrix grants role- and service-specific capabilities for adapter credentials, service identities, plugin status, migrations, application data, and Genestack recipe sync.
 - **Adapters cannot write credential tables directly.** Adapter credential lifecycle is owned exclusively by Credential Manager (`credential-manager` service type). No other service may write `adapter_credentials`.
 - **Credential Manager cannot write `internal_control_plane_hmac` credentials.** HMAC identity is owned exclusively by Service Identity Manager.
 - **Worker readers can only read their own service identity credentials.** Timer can read its own `service-identity:read-own` but cannot read Dishwasher's. Service-scoped DB views enforce this.
@@ -80,10 +81,10 @@ Coverage: `tests/test_database_access.py`, `tests/test_adapter_db_boundary.py`, 
 
 ## 3. RBAC and Endpoint Separation
 
-Internal endpoints return full data. External endpoints return sanitized/redacted data. All I/O is validated against schemas.
+Service endpoints expose the runtime data each service needs. Reporting endpoints use redacted schemas. Human configuration and audit endpoints enforce the roles and data scopes documented below.
 
 ### Auth Layers
-- **Public paths** bypass authentication: `/`, `/docs`, `/redoc`, `/openapi.json`, `/livez`, `/readyz`, public auth entrypoint routes, `/api/v1/webhook` (guarded by route-level bearer), `/static/*`, `OPTIONS` preflight.
+- **Public paths** bypass authentication: `/`, `/metrics`, `/docs`, `/redoc`, `/openapi.json`, `/livez`, `/readyz`, public auth entrypoint routes, `/api/v1/webhook` (guarded by route-level bearer), `/static/*`, `OPTIONS` preflight.
 - **Human sessions** resolve to `reader`, `operator`, or `admin`.
 - **Internal HMAC requests** resolve to `service` plus registered service plugin metadata.
 - **Generic service tokens** (`X-Auth-Token`, `Authorization: Bearer <service-token>`) are rejected as internal service identity. Requests must use HMAC signatures mapped to registered service plugin rows.
@@ -91,24 +92,25 @@ Internal endpoints return full data. External endpoints return sanitized/redacte
 ### Route Classification
 - `public`: unauthenticated probes, docs, public auth entrypoints, webhook ingress with bearer validation.
 - `reporting/status`: redacted list and drilldown views for operators/readers. Must not expose raw alert labels/annotations, credentials, provider execution IDs, claim metadata, raw service payloads, expected/actual outcomes, provider error payloads, or `fingerprint`, `labels`, `annotations`, `raw_data`, `service_payload`, `claims_metadata`.
-- `configuration/editor`: desired-state detail reads/writes. Operators author recipes and tune cadence/limits. Admins own credentials/RBAC/ingredient template inspection/scheduled task payloads.
-- `admin/observability`: full dish ingredient execution history for audit/debug. Read-only. Redacts secret-bearing nested keys in payload/result JSON.
+- `configuration/editor`: desired-state detail reads/writes. Operators author recipes and tune cadence/limits. Operators can inspect immutable ingredient templates. Admins own credentials, RBAC, and scheduled task payloads.
+- `admin/observability`: read-only dish ingredient execution history and communication provider detail for audit and debugging. Redacts secret-bearing keys and delivery error text.
 - `internal/runtime`: service-only observed-state detail, raw workflow rows, claims, reconciliation, and Expediter routes.
 - Guarded routes under the configured prefixes must have an exact `route_surface_contract.py` entry for `GET`, `POST`, `PUT`, `PATCH`, and `DELETE`. Missing classification is a test failure.
 
 ### Endpoint Contracts
-- **External endpoints:** all response schemas are audited against a `SENSITIVE_STATUS_FIELDS` list. No status schema may include fields like `labels`, `raw_data`, `service_payload`, `annotations`, `claims_metadata`, `fingerprint`. Depth is limited to 6, lists capped at 20 items, strings truncated at 1000 chars.
-- **Internal endpoints:** full/unsanitized data. But schema validation and RBAC checks still apply.
+- **Reporting schemas** are audited against `SENSITIVE_STATUS_FIELDS`, which includes `labels`, `raw_data`, `service_payload`, `annotations`, `claims_metadata`, and `fingerprint`. Execution evidence projections limit nesting depth, collection size, and string length.
+- **Internal endpoints:** scoped service identities can read raw runtime records under the route policy. Request and response schema validation still applies.
 - **Admin execution history redacts secrets:** any dict key containing `authorization`, `credential`, `password`, `private_key`, `refresh_token`, `secret`, or `token` is replaced with `"[redacted]"`.
-- **Status strings are sanitized:** patterns like `token=<value>`, `password=<value>` are redacted before returning.
+- **Execution evidence and delivery error strings are sanitized:** patterns like `token=<value>`, `password=<value>` are redacted before returning.
+- **Communication activity separates status from provider detail:** reader views use `GET /communications/activity/status`. Both observability activity feeds use communication status and destination data. Only admins can read ticket, provider reference, and operation IDs and sanitized delivery errors from `GET /communications/activity`.
 - **All input validated against JSON schemas** before processing. All output validated/serialized before returning. Query parameters validated against typed models (422 for unknown/out-of-range params).
 
 ### Service Route Policy (per-service, exact-match)
-- **prep-chef:** order reads, Cook dispatch, admin plugin config
-- **execution-runner:** dish-ingredient executor routes, expediter execute, Cook dish advance
-- **timer:** dish-ingredient in-flight/cancel-requested, expediter status/cancel, Cook dish advance, admin plugin config
-- **dishwasher:** service-registry, recipes, scheduled tasks, order creation, full admin
-- **credential-manager:** plugin read, credential management routes only
+- **prep-chef:** order queue reads, Cook dispatch, and own plugin record
+- **expediter-runner:** execution-pending reads, execution claim/release/reconciliation, Expediter execute, Cook dish advance, and own plugin record
+- **timer:** polling and cancellation queues, polling claim/release/reconciliation, dish ingredient status, suppression lifecycle, Expediter status/cancel, Cook dish advance, and own plugin record
+- **dishwasher:** scoped ingredient registration, recipe and scheduled task sync, communication policy, order creation, and plugin registry reads
+- **credential-manager:** plugin registry reads and own plugin record. Credential lifecycle uses the Credential Manager service layer.
 - **External plugins:** no inbound PoundCake API authority by default. Execute through Expediter only.
 
 ### Security Effects
@@ -147,8 +149,8 @@ Coverage: `tests/test_plugin_credentials.py`, `tests/test_external_plugin_creden
 - Manifests must not include PoundCake-owned database or lifecycle fields (`id`, `is_active`, `deleted`, `deleted_at`, `created_at`, `updated_at`, `ingredient_id`).
 - Manifests may not set `next_run_at`; bootstrap owns runtime scheduling.
 - Manifests may not declare control-plane fields in ingredient templates or recipe steps.
-- Each plugin must declare a `plugin_health_check` scheduled task with one of these types: `plugin_health_check` or `service_execution`.
-- Plugin manifests must not use reserved internal service types (`prep-chef`, `cook`, `timer`, `dishwasher`, `credential-manager`, `execution-runner`).
+- Each plugin must declare a scheduled task of type `plugin_health_check`. Plugin scheduled tasks can use `plugin_health_check` or `service_execution` and must name the owning plugin as their service type.
+- Plugin manifests must not use reserved internal service types (`prep-chef`, `timer`, `dishwasher`, `credential-manager`, `expediter-runner`, and the `recipe-automation-` prefix).
 - Supported tier requires PoundCake approval; all plugins default to community tier.
 
 ### Plugin Bootstrap
@@ -170,10 +172,10 @@ Coverage: `tests/test_plugin_credentials.py`, `tests/test_external_plugin_creden
 - **Core Prometheus rule APIs must not patch CRDs directly.** Use `service_type=k8s`, `service_exec=prometheus_rule` executions.
 
 ### Ingredient Templates
-- Ingredients are immutable. Changes create new revisions; bootstrap retires active ones on contract drift (409 from public registration). Disabled ingredients are historical and never reactivated.
+- Ingredients are immutable. Changes create new revisions; Dishwasher sync retires active revisions on contract drift (the internal registration endpoint returns 409 for conflicts). Disabled ingredients are historical and never reactivated.
 - Recipe steps refer to ingredient templates by service identity, not by `ingredient_id`.
 - Operation-specific `operation_metadata[operation].payload_schema` is plugin-owned capability metadata. Recipe authors choose operation and payload values; they cannot redefine which fields an operation accepts.
-- Communication ingredients (purpose=`comms`) cannot be persisted in `recipe_ingredients`.
+- Recipe CRUD rejects communication ingredients in authored steps. Managed communication routes materialize validated `recipe_ingredients` through the communication policy service.
 
 Coverage: `tests/test_plugin_contract.py`, `tests/test_plugin_bootstrap.py`, `tests/test_plugin_capabilities.py`, `tests/test_plugin_operations.py`, `tests/test_dish_planner.py`, and per-plugin tests including `tests/test_k8s_plugin.py`, `tests/test_prometheus_plugin.py`, `tests/test_github_plugin.py`, `tests/test_stackstorm_plugin_contract.py`, `tests/test_alertmanager_plugin.py`, `tests/test_bakery_plugin.py`, `tests/test_dummy_plugin.py`.
 
@@ -225,7 +227,7 @@ Coverage: `tests/test_scheduled_tasks_api.py`, `tests/test_dishwasher.py`, `test
 
 ## 9. Communication Policy Contract
 
-- Communication policy CRUD is admin-only (`PUT`), reader-only (`GET`).
+- Communication policy reads (`GET`) require reader access. Human updates (`PUT`) require admin access. Dishwasher has scoped access for policy sync.
 - Communication ingredients are identified by `ingredient_purpose == "comms"`.
 - Managed communication recipe steps use prefix `pcmcomms.`.
 - Managed recipe communication steps must validate service payload against ingredient payload schema before creating `RecipeIngredient`.

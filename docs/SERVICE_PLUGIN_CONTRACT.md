@@ -46,7 +46,7 @@ Each `ServicePlugin` manifest describes the plugin's capabilities:
 - `adapter_factory`: Factory that returns an `ExecutionAdapter` implementation.
 - `ingredient_templates`: Immutable action templates registered into `ingredients`.
 - `capability_templates`: Provider-advertised composable capabilities that resolve to immutable ingredients plus advertised operations.
-- `recipe_templates`: Optional recipe templates registered during bootstrap.
+- `recipe_templates`: Optional recipe templates synced by Dishwasher.
 - `communication_routes`: Optional default communication routes for communication policy.
 - `scheduled_tasks`: Plugin-owned recurring work, including the required health check.
 - `helper_factory` and `helper_capabilities`: Optional helper object for bootstrap or cross-plugin support.
@@ -71,7 +71,7 @@ Operators may request an immediate run of a registered plugin-owned scheduled ta
 
 Dishwasher remains the only service that claims due scheduled tasks and injects orders. Manual run requests must not call plugin adapters, helpers, Cook, Expediter, or Timer directly. Runtime evidence for manual runs is the same as scheduled runs: a generated order, dish ingredient execution records, and scheduled task completion state.
 
-Plugin manifests may not set `next_run_at`; bootstrap owns runtime scheduling. Manifest sync creates missing scheduled tasks but does not overwrite existing runtime intervals, so an admin can tune task frequency in the UI without fighting Dishwasher reconciliation.
+Plugin manifests may not set `next_run_at`; bootstrap owns runtime scheduling. Dishwasher creates missing scheduled tasks and preserves operator-tuned intervals during manifest sync.
 
 Future adapter-declared run policy may allow plugins to advertise which roles or principals can request specific scheduled tasks. Until that policy exists, operator run-now is limited to predeclared plugin manifest tasks and does not grant adapter-specific RBAC.
 
@@ -84,7 +84,7 @@ Built-in adapter packages should use a predictable module layout:
 - `adapter.py`: implements the `ExecutionAdapter` runtime boundary.
 - `client.py`: provider transport/auth helpers when the adapter talks to an external API.
 - `helper.py`: helper capabilities exposed for bootstrap or cross-plugin composition.
-- `bootstrap.py`: credential or provider bootstrap hooks.
+- `bootstrap.py`: metadata-stage plugin readiness hooks. The separate adapter credential bootstrap method runs under Credential Manager authority.
 - `content_sync.py`: plugin-owned sync/import logic for recurring content-sync
   service-execution ingredients.
 
@@ -104,7 +104,7 @@ Adapters implement `api.plugins.base.ExecutionAdapter`:
 - `bootstrap_plugin(ctx, force=False)`: Optionally report local bootstrap readiness without exposing credentials or performing provider mutation.
 - `cancel(ctx, service_exec_id)`: Optionally cancel provider work.
 
-Expediter is the only runtime component that calls plugin adapter workload methods. Cook sends hydrated runtime rows to Expediter to create an execution-runner receipt; the internal execution runner claims that receipt and asks Expediter to execute the workload. Expediter may return a terminal or non-terminal execution envelope, but it must not reconcile the durable `dish_ingredients` row. The execution runner reconciles terminal adapter results; Timer sends status and cancellation requests to Expediter for `poll` and `cancel` and reconciles non-terminal provider receipts. Timer must not import plugin adapters or provider clients directly, and plugins must not ingest runtime work outside the Expediter path.
+Expediter is the only runtime component that calls plugin adapter workload methods. Cook records an `expediter-runner` dispatch receipt for each ready runtime row. Expediter Runner claims the row and asks Expediter to execute the workload. Expediter may return a terminal or non-terminal execution envelope, but it must not reconcile the durable `dish_ingredients` row. The execution runner reconciles terminal adapter results; Timer sends status and cancellation requests to Expediter for `poll` and `cancel` and reconciles non-terminal provider receipts. Timer must not import plugin adapters or provider clients directly, and plugins must not ingest runtime work outside the Expediter path.
 
 `poll` is a read-only observation boundary. A status request may read adapter-owned execution state or provider execution state, but it must not start or retry the requested work, mutate PoundCake-owned runtime state, perform catalog/bootstrap work, or issue provider write operations. Any operation that mutates PoundCake state or an external provider must be performed by the execution runner through Expediter as part of an ingredient execution, and subsequent status calls must only observe that execution.
 
@@ -186,7 +186,7 @@ plugin manifest contract fields and keeps lifecycle fields fully PoundCake-owned
 
 External provider plugins have no inbound PoundCake API authority by default. Their plugin adapter code runs only when Expediter calls it as part of an order. They return provider execution results to Expediter and Timer through the normal order workflow.
 
-First-class internal services are separate registered service identities. Prep Chef, Cook, Timer, Dishwasher, Credential Manager, and RBAC Manager should each be represented as `service_plugins` rows with their own Service Identity Manager-owned credentials and explicitly scoped API authority.
+Prep Chef, Expediter Runner, Timer, Dishwasher, and Credential Manager have registered internal service identities with scoped API authority. Service Identity Manager provisions their credentials. Cook and Expediter run inside the API.
 
 ## Credential And RBAC Managers
 
@@ -206,7 +206,7 @@ Initial startup/bootstrap now follows this path:
 
 Internal control-plane HMAC credentials are bootstrap-owned. They bind registered internal services to authenticated service identities and must not be generated by external plugins or generic adapter code.
 
-StackStorm follows the same external-plugin credential model. Its startup API key may be sourced from deployment-managed bootstrap config during the adapter-credentials stage, then persisted as a plugin adapter-owned `stackstorm_api_key` credential for `service_type=stackstorm`. Runtime execution must load the credential from Credential Manager rather than from raw files or generic runtime tokens.
+After bootstrapping StackStorm, an admin stores its API key as a plugin adapter-owned `stackstorm_api_key` credential for `service_type=stackstorm`. The StackStorm adapter reads the key from Credential Manager at runtime. See [StackStorm configuration](plugins/stackstorm.md).
 
 PoundCake-owned StackStorm action metadata lives with the StackStorm plugin under `api/plugins/stackstorm/content` and is synced through the plugin's `content_sync` service-execution ingredient. StackStorm pack installation and workflow file distribution are Helm/ST2-cluster bootstrap concerns, not Cook routes or PoundCake runtime APIs. Recipes invoke native ST2 assets through `stackstorm` ingredients such as `action_execution` and `workflow_execution`; PoundCake recipes are not converted into StackStorm workflows.
 
@@ -220,6 +220,7 @@ The target control-plane authority split is:
 - Credential Manager: credential generation, rotation, revocation, and credential status.
 - RBAC Manager: service route policy, role bindings, and internal service scopes.
 - Prep Chef: dispatchable order reads and Cook order dispatch.
+- Expediter Runner: execution claims and reconciliation, Expediter execute, and Cook dish advance.
 - Timer: runtime row polling, reconciliation, Expediter status/cancel, and Cook dish advance.
 - External provider plugins: no direct inbound API authority unless explicitly approved later.
 
@@ -244,7 +245,7 @@ merged `context_updates` such as provider ticket identifiers.
 
 ## Templates And Runtime Rows
 
-Plugins register immutable ingredient templates at bootstrap. These rows live in `ingredients` and define:
+Dishwasher registers immutable ingredient templates from plugin manifests. These rows live in `ingredients` and define:
 
 - `service_type`
 - `service_exec`
@@ -262,12 +263,10 @@ Plugins register immutable ingredient templates at bootstrap. These rows live in
 - `retry_delay`
 - `on_failure`
 
-Template changes always create a new ingredient revision. If bootstrap sees an
-active ingredient with the same identity but a changed contract, it retires the
-old active row and creates a new active row. Disabled ingredients are historical
-revisions; bootstrap does not reuse or reactivate them. Public service-registry
-registration rejects active contract drift with `409` rather than auto-retiring
-rows on behalf of a human caller.
+Template changes always create a new ingredient revision. When Dishwasher sync sees an active
+ingredient with a changed contract, it retires the old row and creates a new
+revision. The internal bulk registration route reports identity conflicts with
+`409`. Disabled ingredient revisions remain historical.
 
 Plugin manifests must not include PoundCake-owned database or lifecycle fields
 such as `id`, `is_active`, `deleted`, `deleted_at`, `created_at`, or
@@ -333,7 +332,7 @@ Plugin bootstrap statuses are:
 
 ## Scheduled Tasks
 
-Plugin scheduled tasks are durable control-plane work. Dishwasher syncs plugin manifests into `scheduled_tasks`, then injects due tasks as internal orders. Those orders follow the same Prep Chef, Cook, Expediter, Timer, and Cook finalization path as alert-driven work.
+Plugin scheduled tasks are durable control-plane work. Dishwasher syncs plugin manifests into `scheduled_tasks`, then injects due tasks as internal orders. Those orders follow the same Prep Chef, Cook, Expediter Runner, Expediter, Timer, and Cook finalization path as alert-driven work.
 
 The generated order `req_id` is the run identity. Runtime evidence lives on the resulting `dish_ingredients`, and task completion state is written back to `scheduled_tasks`.
 

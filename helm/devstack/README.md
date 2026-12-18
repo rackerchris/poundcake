@@ -59,6 +59,8 @@ Install options:
   --monitoring              Install Prometheus/Alertmanager stack
   --stackstorm              Install StackStorm (includes adapter config)
   --skip-stackstorm-config  Skip StackStorm adapter configuration
+  --configure-bakery-adapter  Enable Bakery adapter configuration when credentials are available
+  --skip-bakery-adapter-config  Skip Bakery adapter configuration
   --skip-github-public-read-config  Skip GitHub allow_public_read devstack configuration
   --require-github-write   Fail bootstrap unless a GitHub write token is configured
   --skip-metrics-server     Skip metrics-server install for kubectl top support
@@ -112,14 +114,13 @@ When remote Bakery adapter configuration is present, the devstack bootstrap also
 disables the `dummy` plugin and its scheduled tasks so there is only one active
 communication provider in the live plugin catalog.
 
-The devstack Bakery bootstrap path also sets an explicit remote monitor identity
-by default:
+The devstack Bakery bootstrap path defaults the plugin ID and region.
 
 - `BAKERY_PLUGIN_ID=rackspace/kronos-poundcake`
 - `BAKERY_REGION=ord`
 
-Override `BAKERY_PLUGIN_ID` if the remote Bakery environment minted the
-bootstrap credential for a different monitor ID.
+Set `BAKERY_MONITOR_ID` to the monitor identity used by the remote Bakery
+environment.
 
 ### Examples
 

@@ -2,11 +2,11 @@
 
 This feature follows the [PoundCake contracts](CONTRACTS.md).
 
-## Goal
+## Overview
 
 Scoped automation clients can submit an existing PoundCake recipe for asynchronous execution. Alertmanager, scheduled work, manual requests, and direct API calls enter the same order pipeline. The direct API binds an order to a recipe ID at intake and leaves planning, provider execution, and reconciliation with the existing workers.
 
-Dishwasher already inserts scheduled work through the service-only order endpoint. Cook currently selects recipes using the order's `alert_group_name` and can select a catch-all recipe. Direct execution reuses the worker queue with an explicit recipe binding and a one-run lifecycle. See [Dishwasher injection](../kitchen/dishwasher.py), [Cook dispatch](../api/api/orders.py), and the [architecture](ARCHITECTURE.md).
+Dishwasher inserts scheduled work through the service-only order endpoint. Cook uses alert-group matching and catch-all lookup for the existing alert path. Direct execution uses the same queue and selects the bound recipe by ID. See [Dishwasher injection](../kitchen/dishwasher.py), [Cook dispatch](../api/api/cook.py), and the [architecture](ARCHITECTURE.md).
 
 ## API contract
 
@@ -80,14 +80,14 @@ A currently authenticated automation client can read its own run after the grant
 
 ### Authorization
 
-Extend the existing Service Identity Manager bootstrap to provision a separate enabled, registered internal service principal for each automation client. Use a distinct registered service type per client, as required by the existing registry uniqueness constraint. Reuse the existing `poundcake_control_plane` HMAC credential scope, signature verification, and nonce protection. Limit automation authority in service route policy to the two exact run operations. An administrator or deployment-managed policy grants specific recipe IDs to each automation principal. The grant and the recipe's opt-in are independent checks at submission. Bind ownership and idempotency to the stable registered service principal ID so credential rotation preserves access to prior runs. A retry for an already accepted request can replay its receipt under the same ownership rule as status reads. Disabling the principal revokes both operations.
+Service Identity Manager bootstrap provisions a distinct registered internal service principal for each automation client. The client uses the `poundcake_control_plane` HMAC credential scope with signature verification and nonce protection. The service route policy limits its access to the two exact run operations. An administrator or deployment-managed policy grants specific recipe IDs to each automation principal. The grant and the recipe's opt-in are independent checks at submission. Bind ownership and idempotency to the stable registered service principal ID so credential rotation preserves access to prior runs. A retry for an already accepted request can replay its receipt under the same ownership rule as status reads. Disabling the principal revokes both operations.
 
 | Method and path | Contract surface | Minimum role |
 | --- | --- | --- |
 | `POST /api/v1/recipes/{recipe_id}/runs` | `internal_runtime`, typed redacted order acceptance | `service` |
 | `GET /api/v1/recipes/{recipe_id}/runs/{order_id}` | `reporting_status`, typed redacted owner-only automation status | `service` |
 
-Register both exact method and path rules in the route inventory and service allowlist. Resolve them before generic recipe rules, explicitly excluding them from Dishwasher's recipe prefix access. Reject human sessions, Alertmanager credentials, existing worker identities, external adapter identities, and the synthetic admin context used with auth disabled. Apply the status schema guard to the owner-only GET and preserve reader access to the existing human reporting endpoints. Update the route inventory, RBAC documentation, and contract tests in the implementation. See [RBAC](AUTH_RBAC.md), the [route inventory](../api/services/route_surface_contract.py), and [HMAC authentication](../api/api/auth.py).
+Both exact method and path rules resolve before generic recipe rules. The API rejects human sessions, Alertmanager credentials, worker identities including Dishwasher, external adapter identities, and the synthetic admin context used with auth disabled. Human reporting remains available through the reader status endpoints. See [RBAC](AUTH_RBAC.md), the [route inventory](../api/services/route_surface_contract.py), and [HMAC authentication](../api/api/auth.py).
 
 ### Provision a client
 
@@ -114,12 +114,12 @@ The file contains `hmac_key_id` and `hmac_secret` and is created with owner-only
 Pass the exported credential to each CLI command. The inputs file contains the JSON object for the selected recipe. Omit it to submit an empty object.
 
 ```sh
-poundcake --format json recipes run 27 \
+cakectl --format json recipes run 27 \
   --credential-file inventory-hmac.json \
   --idempotency-key inventory-2026-12-18 \
   --inputs-file inventory-inputs.json
 
-poundcake --format json recipes run-status 27 41 \
+cakectl --format json recipes run-status 27 41 \
   --credential-file inventory-hmac.json
 ```
 
@@ -145,7 +145,7 @@ headers["Content-Type"] = "application/json"
 
 ## Recipe opt-in and inputs
 
-Add optional `direct_execution` configuration to authorable recipes. Existing recipes start opted out. Keep platform-managed health, sync, and operator-action recipes on their existing entry points. Preserve the configuration across recipe create, update, and Git import/export. Omitted configuration on updates preserves the existing setting, including when importing older workflow documents. An explicit disable rejects new submissions and any queued run that Cook has yet to plan.
+Authorable recipes opt in through `direct_execution`. Platform-managed health, sync, and operator-action recipes keep their existing entry points. Recipe create, update, and Git import/export support the configuration. Omitted configuration on updates preserves the existing setting, including when importing older workflow documents. An explicit disable rejects new submissions and any queued run that Cook has yet to plan.
 
 ```yaml
 direct_execution:
@@ -179,23 +179,11 @@ Legacy order fields required for storage or serialization are compatibility data
 
 Keep the run record private to API intake, owner status, and planning. Human reporting can show direct-run lifecycle and step status. Direct orders expose only their classification in timeline context, and direct steps omit hydrated payloads, provider output, receipts, and provider error text from human reports. Workers receive the runtime payload through their existing service routes. Existing SQL permissions on dish ingredient runtime data still apply to hydrated payloads.
 
-## Implementation plan
+## Verification
 
-1. Add the recipe configuration, private run record, transactional intake, and order-type guards. Use existing control-plane database access and the existing migration principal for the schema upgrade. Cover fresh installs and upgrades without adding caller or adapter database grants. Carry recipe configuration through the recipe APIs and Git workflow documents. Extend order-type filters and reporting projections to recognize `direct_recipe`.
-2. Add the submit and status routes, bootstrap-managed automation identities, per-recipe grants, and audit metadata containing the caller, recipe ID, and order ID. Define typed redacted receipt and status schemas. Update the RBAC and contract documentation alongside the route inventory and guardrail tests.
-3. Add Cook's ID-based selection branch and direct input hydration. Add one-dish finalization and alert-specific lifecycle exclusions. Treat deterministic planning failures as terminal so Prep Chef does not continually pick up invalid orders.
-4. Document the signing, grant, recipe authoring, submission, and polling flow. Implement the tests below before enabling a recipe for production automation.
-
-## Test plan
-
-| Area | Coverage |
-| --- | --- |
-| Intake and status | `202` and `Location` after commit, queue pickup, expected status transitions, stable terminal error codes, and redacted responses. Reject generic creation or reclassification of direct orders. Check the owner-only schema and verify private metadata is absent from order reports and timelines. Rejected requests leave no queued order. |
-| Authorization | Valid automation identity plus recipe grant. Verify exact route classification and role resolution. Reject ungranted and disabled automation principals, human sessions, auth-disabled requests, Alertmanager credentials, Dishwasher, other workers, and provider adapters. Exercise cross-client reads, mismatched recipe IDs, credential rotation, and owner polling after a submit grant is removed. Verify automation identities cannot use recipe editing, raw order, or worker endpoints. |
-| Inputs | Missing, extra, and mistyped fields. Empty input object for a zero-input recipe. Typed hydration, rejected unresolved references, hydrated payload validation before dispatch, and alert and schedule paths for shared templates. |
-| Idempotency | Same request before and after completion and grant removal, reordered nested JSON properties, concurrent requests for the same key, changed recipe or input values, and independent keys. HMAC replay rejects a reused nonce. Confirm a failed transaction leaves neither an order nor an accepted key. |
-| Cook lookup | Rename a queued recipe and verify Cook still selects the bound ID. Set up a different recipe matching `alert_group_name` and an enabled catch-all. Neither is selected. Disable the bound recipe or remove its opt-in while queued and verify terminal failure without provider dispatch. |
-| Lifecycle | A parameterized utility recipe runs end to end through the shared workers. Verify recipe-local eligible steps, blocking and provider health behavior, terminal success, failure and cancellation, and exclusion from alert suppression, inherited communications, incident reconciliation, and resolving dispatch. |
-| Compatibility | Existing Alertmanager matching, catch-all, and resolving behavior still work. Dishwasher scheduled orders, run-now, and provider-specific operator actions still dispatch. Verify fresh database bootstrap, upgrade under existing database principals, Git recipe configuration round trips, and import of older documents. Run the [contract coverage map](CONTRACTS.md#contract-coverage-map) guardrails for execution, authorization, schemas, database access, scheduling, and communications. |
-
-The first release covers one stored recipe and one asynchronous run per accepted request. Recipe version pinning, caller-driven cancellation, and migration of scheduled-task submission are follow-up designs.
+The [direct recipe run tests](../tests/test_direct_recipe_runs.py) cover input
+validation, automation route isolation, and the MariaDB-backed flow from
+transactional intake through Cook. Set `POUNDCAKE_DIRECT_TEST_DATABASE_URL` to
+a fresh disposable MariaDB database to run the database test. Related
+authorization, reporting, scheduling, and Git import
+checks are listed in the [contract coverage map](CONTRACTS.md#contract-coverage-map).

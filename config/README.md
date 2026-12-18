@@ -1,17 +1,10 @@
 # Runtime Config
 
-## bootstrap/ingredients
+`bootstrap/ingredients` and `bootstrap/recipes` contain documentation for the
+current catalog sources. Dishwasher syncs plugin manifests and registers
+ingredient templates through the internal service registry API. Startup jobs
+provision plugin metadata, internal service identities, and adapter credentials.
 
-Phase one keeps this directory empty except for README placeholders. Plugin ingredient templates
-are registered only through Dishwasher's internal service boundary at
-`/api/v1/internal/service-registry/ingredients/bulk`.
-
-`poundcake-bootstrap` is limited to startup-only plugin metadata, credential/bootstrap state, and
-bootstrap hooks. It does not register ingredient templates.
-
-## bootstrap/recipes
-
-Phase one keeps this directory empty except for README placeholders. Recipe catalogs will be
-reintroduced after the plugin contract is fully wired.
-
-Recipe catalogs remain Dishwasher-owned manifest sync state rather than startup bootstrap input.
+See the [service plugin contract](../docs/SERVICE_PLUGIN_CONTRACT.md) for
+catalog ownership and the [database guide](../docs/DATABASE.md#startup-database-flow)
+for startup job sequencing.

@@ -9,7 +9,9 @@
 ## Purpose
 
 `prometheus` owns Prometheus API inspection, reload operations, monitoring rule
-helper capabilities, and the PrometheusRule content lifecycle.
+helper capabilities. Kubernetes-side PrometheusRule operations use the k8s
+plugin. See [the Genestack monitoring plugin](genestack_monitoring.md) for
+managed rule synchronization.
 
 ## Requirements
 

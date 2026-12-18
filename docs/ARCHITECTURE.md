@@ -4,7 +4,7 @@
 
 PoundCake 2.0 is a FastAPI control plane for monitoring-driven remediation and communication workflows. The API accepts alert and control-plane input, stores orders in MariaDB, and routes all provider execution through service plugins.
 
-The core architecture is intentionally singular: every executable unit of work becomes an `order`. Alertmanager alerts, plugin health checks, and scheduled plugin service executions all enter the same order pipeline.
+The core architecture is intentionally singular: every executable unit of work becomes an `order`. Alertmanager alerts, direct recipe runs, manual orders, plugin health checks, and scheduled plugin service executions all enter the same order pipeline.
 
 Production deployment is Helm based; see [OPERATOR.md](OPERATOR.md). Auth and internal RBAC behavior is covered in [AUTH_RBAC.md](AUTH_RBAC.md).
 
@@ -12,7 +12,8 @@ Production deployment is Helm based; see [OPERATOR.md](OPERATOR.md). Auth and in
 
 - **API**: Owns intake, CRUD, service registry, Cook, Expediter, timeline, health, and runtime state APIs.
 - **Prep Chef**: Claims dispatchable orders and calls Cook.
-- **Cook**: Creates phase dishes, seeds runtime rows through the core dish planner, dispatches ready work through Expediter, and finalizes dishes and orders.
+- **Cook**: Creates phase dishes, seeds runtime rows through the core dish planner, records dispatch receipts for Expediter Runner, and finalizes dishes and orders.
+- **Expediter Runner**: Claims ready runtime rows, calls Expediter, and reconciles the dispatch result.
 - **Expediter**: Sole runtime gateway from PoundCake to plugin adapters.
 - **Timer**: Claims in-flight runtime rows, observes provider state only through Expediter, reconciles outcomes, and asks Cook to advance.
 - **Dishwasher**: Syncs plugin manifests, ingredient templates, recipes, and scheduled tasks; injects due scheduled work as orders.
@@ -38,7 +39,7 @@ Production deployment is Helm based; see [OPERATOR.md](OPERATOR.md). Auth and in
    - `resolving` orders dispatch a `resolving` dish.
    - terminal and otherwise non-dispatchable orders are rejected.
 4. Cook creates or reuses the phase dish and uses the core dish planner to seed phase-eligible `dish_ingredients`.
-5. Cook dispatches ready runtime rows through Expediter.
+5. Cook records dispatch receipts for ready runtime rows. Expediter Runner claims them and calls Expediter.
 6. Expediter calls the selected plugin adapter and owns provider health gating plus canonical execution envelopes.
 7. Timer polls in-flight runtime rows through Expediter and reconciles terminal execution results.
 8. Cook advances the dish until it is terminal.
@@ -50,7 +51,7 @@ Scheduled plugin work follows the same path. Dishwasher injects due scheduled ta
 
 `api.services.dish_planner` is part of Cook's core decision engine. It chooses phase-eligible recipe ingredients, applies run conditions, hydrates payload templates from order context, validates service payload and operation contracts, resolves expected runtime and timeout values, copies expected outcomes, and creates `dish_ingredients`. Plugins can describe available work through immutable ingredient templates, but they do not decide global workflow semantics or seed runtime rows.
 
-Expediter is the only component that invokes plugin adapter workload methods. Cook sends hydrated runtime rows to Expediter for dispatch; Timer sends status and cancellation requests to Expediter for reconciliation. Timer must not import plugin adapters or provider clients, and it must not dispatch new provider work. Its write authority is limited to runtime row claim, release, reconciliation, and Cook dish advancement after reconciliation.
+Expediter is the only component that invokes plugin adapter workload methods. Expediter Runner claims the hydrated runtime rows for dispatch through Expediter; Timer sends status and cancellation requests to Expediter for reconciliation. Timer must not import plugin adapters or provider clients, and it must not dispatch new provider work. Its write authority is limited to runtime row claim, release, reconciliation, and Cook dish advancement after reconciliation.
 
 ## Phases And Communication
 
@@ -82,7 +83,9 @@ Service execution statuses:
 
 Terminal order and dish statuses are immutable in normal transition validation.
 
-## Order Terminal Status Updates
+## Alert Order Terminal Status Updates
+
+The diagram follows Alertmanager orders. A direct recipe run uses a single firing dish whose terminal outcome closes the order. See [Direct recipe execution](DIRECT_RECIPE_EXECUTION.md#cook-recipe-lookup-and-lifecycle).
 
 ```mermaid
 stateDiagram-v2

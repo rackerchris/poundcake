@@ -4,7 +4,7 @@
 
 This guide is for developers changing PoundCake itself. It focuses on the local Python environment, plugin and plugin adapter development, and validation against local containers. Production Helm operations live in [OPERATOR.md](OPERATOR.md).
 
-For runtime architecture, see [ARCHITECTURE.md](ARCHITECTURE.md). For the service plugin contract, see [SERVICE_PLUGIN_CONTRACT.md](SERVICE_PLUGIN_CONTRACT.md). For per-plugin requirements and support tiers, see [plugins/README.md](plugins/README.md). For database and startup-job behavior, see [DATABASE.md](DATABASE.md). For auth and internal RBAC, see [AUTH_RBAC.md](AUTH_RBAC.md).
+For the HTTP API, see [the API reference](../api/README.md). For runtime architecture, see [ARCHITECTURE.md](ARCHITECTURE.md). For the service plugin contract, see [SERVICE_PLUGIN_CONTRACT.md](SERVICE_PLUGIN_CONTRACT.md). For per-plugin requirements and support tiers, see [plugins/README.md](plugins/README.md). For database and startup-job behavior, see [DATABASE.md](DATABASE.md). For auth and internal RBAC, see [AUTH_RBAC.md](AUTH_RBAC.md).
 
 ## Development Prerequisites
 
@@ -58,7 +58,7 @@ A plugin should provide:
 - a health-check recipe named `plugin-health-check:<service_type>`
 - canonical `ExecutionResult.status` values
 - optional communication route templates when the plugin owns communication work
-- optional helper and bootstrap hooks only when cross-plugin or install-time setup requires them
+- optional helpers for cross-plugin composition and metadata-stage bootstrap hooks for local readiness
 
 Use the dummy plugin to prove these contract behaviors:
 
@@ -94,7 +94,7 @@ Template requirements:
 
 ## Local Container Devstack
 
-The local container devstack is for PoundCake development and plugin contract validation. It starts a dummy-only PoundCake stack with MariaDB, API, UI, Prep Chef, Dishwasher, and Timer.
+The local container devstack is for PoundCake development and plugin contract validation. It starts a dummy-only PoundCake stack with MariaDB, API, UI, Prep Chef, Expediter Runner, Dishwasher, and Timer.
 
 Colima is the default local container layer. The dev scripts use Docker Compose through Colima's Docker runtime, first as `docker compose` and then as the standalone `docker-compose` binary.
 
@@ -192,10 +192,10 @@ helm unittest ./helm --file 'tests/unittest/*_test.yaml'
 Install PoundCake into the local Kind cluster or refresh the release:
 
 ```bash
-VALUES_FILE=helm/devstack/values/poundcake-plugins-kind.yaml helm/devstack/create.sh
+helm/devstack/create.sh --poundcake --values helm/devstack/values/poundcake-plugins-kind.yaml
 ```
 
-Set `INSTALL_CHART=false` when you only want the kind cluster.
+Use `helm/devstack/create.sh --create-cluster --no-port-forward` to create the cluster by itself.
 
 Tear down the Kind cluster when finished:
 

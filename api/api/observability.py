@@ -15,9 +15,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from api.api.auth import require_reader
-from api.core.database import get_db
+from api.api.auth import require_admin, require_reader
+from api.api.dishes import _sanitize_status_string
 from api.core.config import get_settings
+from api.core.database import get_db
 from api.core.rate_limit import limiter
 from api.models.models import (
     AlertSuppression,
@@ -91,6 +92,7 @@ async def _load_communication_activity(
     order_scope: OrderScope = "all",
     order_type: OrderType | None = None,
     limit: int = 100,
+    include_provider_detail: bool = False,
 ) -> list[CommunicationActivityRecord]:
     normalized_channel = normalize_destination_type(channel) if channel else None
     effective_scope = _effective_order_scope(
@@ -128,13 +130,15 @@ async def _load_communication_activity(
             order.processing_status or "",
         }:
             continue
-        direct_run = is_direct_recipe_order(order.raw_data)
-        outcome = {} if direct_run else dish_ingredient.service_exec_actual_outcome or {}
+        show_provider_detail = include_provider_detail and not is_direct_recipe_order(
+            order.raw_data
+        )
+        outcome = dish_ingredient.service_exec_actual_outcome if show_provider_detail else None
         ticket_id = outcome.get("ticket_id") if isinstance(outcome, dict) else None
         provider_reference_id = (
             outcome.get("provider_reference_id") if isinstance(outcome, dict) else None
         )
-        operation_id = None if direct_run else dish_ingredient.service_exec_id
+        last_error = dish_ingredient.service_exec_error if show_provider_detail else None
         rows.append(
             CommunicationActivityRecord(
                 communication_id=str(dish_ingredient.id),
@@ -146,12 +150,16 @@ async def _load_communication_activity(
                     service_type=dish_ingredient.service_type,
                     destination_target=dish_ingredient.destination_target,
                 ),
-                ticket_id=str(ticket_id) if ticket_id else None,
-                provider_reference_id=str(provider_reference_id) if provider_reference_id else None,
-                operation_id=operation_id,
+                ticket_id=str(ticket_id) if type(ticket_id) in (str, int) else None,
+                provider_reference_id=(
+                    str(provider_reference_id)
+                    if type(provider_reference_id) in (str, int)
+                    else None
+                ),
+                operation_id=dish_ingredient.service_exec_id if show_provider_detail else None,
                 lifecycle_state=dish_ingredient.service_exec_status,
                 remote_state=None,
-                last_error=None if direct_run else dish_ingredient.service_exec_error,
+                last_error=_sanitize_status_string(last_error) if last_error else None,
                 writable=None,
                 reopenable=None,
                 updated_at=dish_ingredient.updated_at,
@@ -170,7 +178,7 @@ async def get_communication_activity(
         validate_query_params(CommunicationActivityQueryParams)
     ),
     db: AsyncSession = Depends(get_db),
-    _context: object = Depends(require_reader),
+    _context: object = Depends(require_admin),
 ) -> list[CommunicationActivityRecord]:
     _ = request.state.req_id
     rows = await _load_communication_activity(
@@ -179,6 +187,7 @@ async def get_communication_activity(
         channel=params.channel,
         order_scope="all",
         limit=params.limit + params.offset,
+        include_provider_detail=True,
     )
     return rows[params.offset : params.offset + params.limit]
 
@@ -317,7 +326,7 @@ async def _get_observability_activity_records(
                 type="communication",
                 status=item.remote_state or item.lifecycle_state or "unknown",
                 title=f"{item.channel} route for {reference_name}",
-                summary=item.destination or item.ticket_id or item.provider_reference_id,
+                summary=item.destination or item.channel,
                 timestamp=normalize_utc_datetime(item.updated_at),
                 target_kind="communication",
                 target_id=item.communication_id,
@@ -325,9 +334,6 @@ async def _get_observability_activity_records(
                 metadata={
                     "reference_type": item.reference_type,
                     "reference_id": item.reference_id,
-                    "ticket_id": item.ticket_id,
-                    "provider_reference_id": item.provider_reference_id,
-                    "last_error": item.last_error,
                 },
             )
         )

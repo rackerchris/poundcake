@@ -600,19 +600,18 @@ def _order_timeline_payload() -> dict[str, object]:
 
 def _observability_activity_payload() -> dict[str, object]:
     return {
-        "type": "order",
-        "status": "processing",
-        "title": "DemoAlert",
-        "summary": "firing | warning",
+        "type": "communication",
+        "status": "delivered",
+        "title": "slack route for DemoAlert",
+        "summary": "#ops",
         "timestamp": "2026-07-08T00:00:00+00:00",
-        "target_kind": "order",
-        "target_id": "88",
-        "link_hint": "/orders/88",
-        "metadata": {"severity": "warning"},
+        "target_kind": "communication",
+        "target_id": "comm-1",
+        "link_hint": "/orders/88?communication=comm-1",
     }
 
 
-def _communication_activity_payload() -> dict[str, object]:
+def _communication_status_payload() -> dict[str, object]:
     return {
         "communication_id": "comm-1",
         "reference_type": "order",
@@ -620,15 +619,21 @@ def _communication_activity_payload() -> dict[str, object]:
         "reference_name": "DemoAlert",
         "channel": "slack",
         "destination": "#ops",
+        "lifecycle_state": "sent",
+        "remote_state": "delivered",
+        "updated_at": "2026-07-08T00:00:00+00:00",
+    }
+
+
+def _communication_activity_payload() -> dict[str, object]:
+    return {
+        **_communication_status_payload(),
         "ticket_id": "INC-1",
         "provider_reference_id": "provider-1",
         "operation_id": "op-1",
-        "lifecycle_state": "sent",
-        "remote_state": "delivered",
         "last_error": None,
         "writable": True,
         "reopenable": False,
-        "updated_at": "2026-07-08T00:00:00+00:00",
     }
 
 
@@ -1542,7 +1547,8 @@ def test_extended_operator_routes_have_typed_cli_commands(
         if url.endswith("/api/v1/suppressions/42/cancel") and method == "POST":
             assert kwargs["json"] is None
             return _json_response(method, url, 202, _suppression_action_payload("cancel"))
-        if url.endswith("/api/v1/observability/activity"):
+        if url.endswith("/api/v1/observability/activity/status"):
+            assert kwargs["params"] == {"type": "communication", "limit": 20, "offset": 5}
             return _json_response(method, url, 200, [_observability_activity_payload()])
         if url.endswith("/api/v1/communications/activity"):
             return _json_response(method, url, 200, [_communication_activity_payload()])
@@ -1620,7 +1626,22 @@ def test_extended_operator_routes_have_typed_cli_commands(
     )
     result_observability = runner.invoke(
         cli,
-        ["--url", "http://example.test", "--token", "session-123", "observability", "activity"],
+        [
+            "--url",
+            "http://example.test",
+            "--token",
+            "session-123",
+            "--format",
+            "json",
+            "observability",
+            "activity",
+            "--type",
+            "communication",
+            "--limit",
+            "20",
+            "--offset",
+            "5",
+        ],
     )
     result_communications = runner.invoke(
         cli,
@@ -1673,15 +1694,71 @@ def test_extended_operator_routes_have_typed_cli_commands(
     assert "Suppression update order accepted" in result_suppression_update.output
     assert result_suppression_cancel.exit_code == 0
     assert "Suppression cancel order accepted" in result_suppression_cancel.output
-    assert result_observability.exit_code == 0
-    assert "target_kind" in result_observability.output
+    assert result_observability.exit_code == 0, result_observability.output
+    [activity] = json.loads(result_observability.output)
+    assert activity["target_kind"] == "communication"
+    assert activity["link_hint"] == "/orders/88?communication=comm-1"
+    assert "metadata" not in result_observability.output
+    assert "provider-1" not in result_observability.output
     assert result_communications.exit_code == 0
     assert "provider_reference_id" in result_communications.output
+    assert "provider-1" in result_communications.output
     assert result_order_history.exit_code == 0
     assert "Order Execution History" in result_order_history.output
     assert result_dish_ingredients.exit_code == 0
     assert "Dish Ingredients" in result_dish_ingredients.output
     assert result_dish_history.exit_code == 0
+
+
+@pytest.mark.parametrize("command", [["list", "--channel", "slack"], ["show", "comm-1"]])
+def test_cli_communications_reader_commands_use_status(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, command: list[str]
+) -> None:
+    def fake_request(method: str, url: str, **kwargs: object) -> httpx.Response:
+        assert method == "GET"
+        assert url == "http://example.test/api/v1/communications/activity/status"
+        if command[0] == "list":
+            assert kwargs["params"] == {"channel": "slack", "limit": 100, "offset": 0}
+        return _json_response(method, url, 200, [_communication_status_payload()])
+
+    monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request)
+    result = runner.invoke(
+        cli,
+        [
+            "--url",
+            "http://example.test",
+            "--token",
+            "reader-session",
+            "--format",
+            "json",
+            "communications",
+            *command,
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "comm-1" in result.output
+    assert "delivered" in result.output
+    for private_value in ("ticket_id", "INC-1", "provider_reference_id", "provider-1", "op-1"):
+        assert private_value not in result.output
+
+
+def test_cli_communications_activity_reports_admin_access_denial(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_request(method: str, url: str, **kwargs: object) -> httpx.Response:
+        assert method == "GET"
+        assert url == "http://example.test/api/v1/communications/activity"
+        return _json_response(method, url, 403, {"detail": "Admin access required"})
+
+    monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request)
+    result = runner.invoke(
+        cli,
+        ["--url", "http://example.test", "--token", "reader-session", "communications", "activity"],
+    )
+
+    assert result.exit_code == 1
+    assert "Admin access required" in result.output
 
 
 def test_cli_keeps_operator_noun_aliases(runner: CliRunner) -> None:

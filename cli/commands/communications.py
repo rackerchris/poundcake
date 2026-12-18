@@ -72,7 +72,7 @@ def communications() -> None:
 @click.option("--status", default=None, help="Filter by lifecycle or remote status")
 @click.option("--channel", default=None, help="Filter by communication channel")
 @click.option(
-    "--search", default=None, help="Client-side search across reference, destination, and ticket id"
+    "--search", default=None, help="Client-side search across reference, destination, and channel"
 )
 @click.option("--limit", type=int, default=100, show_default=True)
 @click.option("--offset", type=int, default=0, show_default=True)
@@ -139,7 +139,7 @@ def communication_activity(
     limit: int,
     offset: int,
 ) -> None:
-    """List detailed communication activity records."""
+    """List communication activity with provider details (admin only)."""
     client = get_client(ctx)
     output_format = get_output_format(ctx)
     try:
