@@ -16,7 +16,7 @@ This document is an executable contract index. Each major invariant below must b
 | Credential management | `tests/test_plugin_credentials.py`, `tests/test_external_plugin_credentials_contract.py`, `tests/test_internal_hmac_auth.py`, `tests/test_service_identity.py`, `tests/test_plugin_bootstrap.py` |
 | Plugin contract | `tests/test_plugin_contract.py`, `tests/test_plugin_bootstrap.py`, `tests/test_plugin_capabilities.py`, per-plugin tests under `tests/test_*_plugin.py` |
 | Service registry | `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`, `tests/test_plugin_operations.py`, `tests/test_plugin_bootstrap.py` |
-| UI contract | `tests/test_control_plane_contract.py`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py` |
+| UI and CLI contracts | `tests/test_control_plane_contract.py`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`, `ui/tests/directRecipeApi.test.mjs` |
 | Scheduled tasks | `tests/test_scheduled_tasks_api.py`, `tests/test_dishwasher.py`, `tests/test_control_plane_contract.py`, e2e shell harnesses |
 | Communication policy | `tests/test_communications_policy.py`, `tests/test_dish_planner.py` |
 | Helper capabilities | `tests/test_plugin_capabilities.py`, `tests/test_control_plane_contract.py`, per-plugin helper tests |
@@ -191,7 +191,7 @@ Coverage: `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`,
 
 ---
 
-## 7. UI Contract
+## 7. UI and CLI Contracts
 
 - UI reporting surfaces must use **status routes** (e.g., `/dishes/status`), not raw routes (e.g., `/dishes`).
 - UI operator reads must not call raw routes like `/api/v1/health`, `/api/v1/dishes?limit=100`, or `/api/v1/stats` for observed state.
@@ -199,8 +199,13 @@ Coverage: `tests/test_service_registry.py`, `tests/test_ingredient_registry.py`,
 - UI must not contain `operatorCredentialInput`, `operatorCredentialKeyIdInput`, or `/credentials` in scheduled task run-now mutations.
 - The UI exposes RBAC policy management at `/config/access` for admin users, using `/api/v1/auth/principals` and `/api/v1/auth/bindings`.
 - UI numeric fields must match API contracts.
+- Reader workflow and ingredient inventories use `/api/v1/recipes/status` and `/api/v1/service-registry/ingredients/status`.
+- The CLI sends its human session to `/api/v1/ready`. The deployment probe is `/readyz`.
+- Suppression mutations return HTTP 202 receipts containing an order ID. Clients show acceptance, and suppression status is reported separately by the status routes.
+- Human recipe authors can configure direct execution in the UI or with the CLI recipe file commands. Human reporting uses order and dish status routes.
+- The CLI and UI sign both direct-run routes using an exported recipe automation credential and omit human sessions. The API requires a recipe grant for new runs and the submitting service identity for status. The browser keeps the signing key in memory while the run page is open. See [direct recipe execution](DIRECT_RECIPE_EXECUTION.md).
 
-Coverage: `tests/test_control_plane_contract.py::test_ui_reporting_surfaces_use_status_routes`, `tests/test_control_plane_contract.py::test_ui_plugin_connection_test_uses_only_saved_adapter_state`, `tests/test_control_plane_contract.py::test_ui_form_numeric_values_match_api_contracts`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`.
+Coverage: `tests/test_control_plane_contract.py::test_ui_reporting_surfaces_use_status_routes`, `tests/test_control_plane_contract.py::test_ui_plugin_connection_test_uses_only_saved_adapter_state`, `tests/test_control_plane_contract.py::test_ui_form_numeric_values_match_api_contracts`, `tests/test_cli_contract_parity.py`, `tests/test_e2e_harness_contract.py`, `tests/test_direct_recipe_runs.py`, `ui/tests/directRecipeApi.test.mjs`.
 
 ---
 

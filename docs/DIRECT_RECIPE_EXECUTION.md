@@ -109,6 +109,26 @@ python -m api.scripts.bootstrap_service_identities \
 
 The file contains `hmac_key_id` and `hmac_secret` and is created with owner-only permissions. Use `--rotate` with a new output path to replace the signing secret while retaining run ownership. Set a client's grant list to `[]` to retain owner polling and matching retries. Remove its entry or disable its service principal to revoke route access.
 
+### Submit and check runs from the CLI or UI
+
+Pass the exported credential to each CLI command. The inputs file contains the JSON object for the selected recipe. Omit it to submit an empty object.
+
+```sh
+poundcake --format json recipes run 27 \
+  --credential-file inventory-hmac.json \
+  --idempotency-key inventory-2026-12-18 \
+  --inputs-file inventory-inputs.json
+
+poundcake --format json recipes run-status 27 41 \
+  --credential-file inventory-hmac.json
+```
+
+Use the order ID from the acceptance receipt in place of `41`. Reuse the same key, recipe ID, and inputs when retrying a submission.
+
+In the UI, sign in as an operator or admin and open **Workflows → Direct recipe runs** over HTTPS or on localhost. Import the exported credential, enter the recipe ID and inputs, then select **Submit run**. The receipt fills in the recipe and order IDs for **Check status**. To look up an earlier run, enter its IDs in **Run status** and import the credential for the original submitting identity. Clear the idempotency key before starting a new run. The UI keeps the signing key in memory for the lifetime of the page.
+
+Both clients sign each request with the provisioned automation identity. A submission requires the recipe grant. Status requires the submitting identity, including after its recipe grant is removed. The CLI does not send a human session token on these routes. The UI session gates access to the page, and the browser sends the signed API requests without the session cookie.
+
 ### Sign requests
 
 On submission, pass the idempotency key to [`build_internal_hmac_headers`](../shared/internal_hmac.py) with the HTTP method, path, exact body bytes, and exported key. Clients implementing the protocol append a newline followed by `Idempotency-Key:` and the exact header value to the existing signing payload. Add the JSON content type to submissions. Sign each poll using its own timestamp and nonce and an empty body.

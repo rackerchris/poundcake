@@ -24,13 +24,14 @@ _AUTO_AUTH_EXEMPT_COMMAND_SUFFIXES = (
     " auth login",
     " auth providers",
     " auth logout",
+    " recipes run",
+    " recipes run-status",
     " api request",
     " api get",
     " api post",
     " api put",
     " api patch",
     " api delete",
-    " ready",
 )
 
 

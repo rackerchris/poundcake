@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from click.testing import CliRunner
 import cli.client as client_module
 import cli.commands.suppressions as suppressions_module
 from cli.main import cli
+from shared.internal_hmac import build_internal_hmac_headers
 
 
 def _json_response(method: str, url: str, status_code: int, payload: object) -> httpx.Response:
@@ -22,6 +24,113 @@ def _json_response(method: str, url: str, status_code: int, payload: object) -> 
 @pytest.fixture
 def runner() -> CliRunner:
     return CliRunner()
+
+
+def test_direct_recipe_cli_signs_submissions_and_polls(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    key_id = "poundcake-control-plane:recipe-automation-inventory"
+    secret = "test-signing-secret"
+    credential_file = tmp_path / "credential.json"
+    credential_file.write_text(json.dumps({"hmac_key_id": key_id, "hmac_secret": secret}))
+    inputs_file = tmp_path / "inputs.json"
+    inputs = {"region": "Montréal", "confirm": False, "revision": 9007199254740993}
+    inputs_file.write_text(json.dumps(inputs))
+    path = "/api/v1/recipes/27/runs"
+    status_path = f"{path}/41"
+    receipt = {"order_id": 41, "recipe_id": 27, "req_id": "request-41", "status_url": status_path}
+    status_payload = {
+        **receipt,
+        "state": "queued",
+        "submitted_at": "2026-12-18T00:00:00Z",
+        "updated_at": "2026-12-18T00:00:00Z",
+        "finished_at": None,
+        "error_code": None,
+    }
+    nonces = set()
+    seen = []
+    status_code = 200
+
+    def request(method, url, *, headers, content, timeout, follow_redirects):
+        assert follow_redirects is False
+        assert "Cookie" not in headers
+        assert secret not in str(headers) and secret.encode() not in content
+        route = httpx.URL(url).path
+        seen.append((method, route))
+        nonce = headers["X-PoundCake-Nonce"]
+        assert nonce not in nonces
+        nonces.add(nonce)
+        key = "inventory-007" if method == "POST" else None
+        assert headers.get("Idempotency-Key") == key
+        expected = build_internal_hmac_headers(
+            key_id=key_id,
+            secret=secret,
+            method=method,
+            url_or_path=route,
+            body=content,
+            timestamp=headers["X-PoundCake-Timestamp"],
+            nonce=nonce,
+            idempotency_key=key,
+        )
+        assert {name: headers[name] for name in expected} == expected
+        if method == "POST":
+            assert headers["Content-Type"] == "application/json"
+            assert json.loads(content) == {"inputs": inputs}
+            return _json_response(method, url, 202, receipt)
+        assert content == b""
+        if status_code != 200:
+            return _json_response(method, url, status_code, {"detail": "Request denied"})
+        return _json_response(method, url, 200, status_payload)
+
+    def unexpected_session_request(*args, **kwargs):
+        pytest.fail("Direct recipe commands must never use the session transport")
+
+    monkeypatch.setattr(client_module.httpx, "request", request)
+    monkeypatch.setattr(client_module, "request_with_retry_sync", unexpected_session_request)
+    flags = ["--credential-file", str(credential_file)]
+    run_args = [
+        "recipes",
+        "run",
+        "27",
+        *flags,
+        "--idempotency-key",
+        "inventory-007",
+        "--inputs-file",
+        str(inputs_file),
+    ]
+    for _ in range(2):
+        result = runner.invoke(
+            cli, ["--format", "json", "--username", "human", "--password", "test", *run_args]
+        )
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output) == receipt
+    assert seen == [("POST", path), ("POST", path)]
+    status_args = [
+        "--format",
+        "json",
+        "--token",
+        "human-session",
+        "recipes",
+        "run-status",
+        "27",
+        "41",
+        *flags,
+    ]
+    result = runner.invoke(cli, status_args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == status_payload
+    for status_code in (401, 403, 404):
+        result = runner.invoke(cli, status_args)
+        assert result.exit_code == 1
+        assert f"HTTP {status_code}" in result.output
+    assert seen[2:] == [("GET", status_path)] * 4
+
+    credential_file.write_text(secret)
+    result = runner.invoke(cli, status_args)
+    assert result.exit_code == 2
+    assert "Expected an exported recipe automation credential" in result.output
+    assert secret not in result.output
+    assert len(seen) == 6
 
 
 def _plugin_summary_payload() -> list[dict[str, object]]:
@@ -441,43 +550,12 @@ def _suppression_stats_payload() -> dict[str, object]:
     }
 
 
-def _suppression_detail_payload() -> dict[str, object]:
-    return {
-        "id": 42,
-        "name": "demo-suppression",
-        "reason": "maintenance",
-        "scope": "matchers",
-        "status": "active",
-        "enabled": True,
-        "starts_at": "2026-07-08T00:00:00+00:00",
-        "ends_at": "2026-07-08T01:00:00+00:00",
-        "canceled_at": None,
-        "created_by": "alice",
-        "summary_ticket_enabled": True,
-        "source": "plugin",
-        "source_service_type": "alertmanager",
-        "source_ref": "sil-42",
-        "source_payload": {"id": "sil-42"},
-        "last_synced_at": "2026-07-08T00:00:00+00:00",
-        "created_at": "2026-07-08T00:00:00+00:00",
-        "updated_at": "2026-07-08T00:00:00+00:00",
-        "matchers": [
-            {
-                "label_key": "alertname",
-                "operator": "eq",
-                "value": "DemoAlert",
-            }
-        ],
-        "summary": None,
-        "counters": _suppression_stats_payload(),
+def _suppression_action_payload(action: str) -> dict[str, object]:
+    return _plugin_action_payload() | {
+        "service_type": "alertmanager",
+        "service_exec": "suppression",
+        "message": f"Suppression {action} order accepted",
     }
-
-
-def _suppression_response_payload() -> dict[str, object]:
-    payload = _suppression_detail_payload().copy()
-    payload.pop("summary", None)
-    payload.pop("counters", None)
-    return payload
 
 
 def _order_timeline_payload() -> dict[str, object]:
@@ -1380,6 +1458,10 @@ def test_health_and_settings_commands_use_distinct_routes(
     def fake_request_with_retry_sync(**kwargs: object) -> httpx.Response:
         method = str(kwargs["method"])
         url = str(kwargs["url"])
+        if url.endswith("/api/v1/ready"):
+            assert method == "GET"
+            assert kwargs["cookies"] == {"session_token": "session-123"}
+            return _json_response(method, url, 200, _health_payload("healthy"))
         if url.endswith("/api/v1/health"):
             return _json_response(method, url, 200, _health_payload("healthy"))
         if url.endswith("/api/v1/health/status"):
@@ -1388,17 +1470,11 @@ def test_health_and_settings_commands_use_distinct_routes(
             return _json_response(method, url, 200, _settings_payload())
         raise AssertionError(f"Unexpected request {method} {url}")
 
-    def fake_httpx_get(url: str, timeout: float) -> httpx.Response:
-        assert url == "http://example.test/api/v1/ready"
-        assert timeout == 10.0
-        return _json_response("GET", url, 200, _health_payload("healthy"))
-
     monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request_with_retry_sync)
-    monkeypatch.setattr(client_module.httpx, "get", fake_httpx_get)
 
     result_ready = runner.invoke(
         cli,
-        ["--url", "http://example.test", "--format", "json", "ready"],
+        ["--url", "http://example.test", "--token", "session-123", "--format", "json", "ready"],
     )
     result_health = runner.invoke(
         cli,
@@ -1462,12 +1538,10 @@ def test_extended_operator_routes_have_typed_cli_commands(
             return _json_response(method, url, 200, _suppression_stats_payload())
         if url.endswith("/api/v1/suppressions/42") and method == "PATCH":
             assert kwargs["json"] == {"reason": "updated"}
-            return _json_response(
-                method,
-                url,
-                200,
-                _suppression_response_payload() | {"reason": "updated"},
-            )
+            return _json_response(method, url, 202, _suppression_action_payload("update"))
+        if url.endswith("/api/v1/suppressions/42/cancel") and method == "POST":
+            assert kwargs["json"] is None
+            return _json_response(method, url, 202, _suppression_action_payload("cancel"))
         if url.endswith("/api/v1/observability/activity"):
             return _json_response(method, url, 200, [_observability_activity_payload()])
         if url.endswith("/api/v1/communications/activity"):
@@ -1540,6 +1614,10 @@ def test_extended_operator_routes_have_typed_cli_commands(
             "updated",
         ],
     )
+    result_suppression_cancel = runner.invoke(
+        cli,
+        ["--url", "http://example.test", "--token", "session-123", "suppressions", "cancel", "42"],
+    )
     result_observability = runner.invoke(
         cli,
         ["--url", "http://example.test", "--token", "session-123", "observability", "activity"],
@@ -1592,7 +1670,9 @@ def test_extended_operator_routes_have_typed_cli_commands(
     assert result_suppression_stats.exit_code == 0
     assert "total_suppressed" in result_suppression_stats.output
     assert result_suppression_update.exit_code == 0
-    assert "updated" in result_suppression_update.output
+    assert "Suppression update order accepted" in result_suppression_update.output
+    assert result_suppression_cancel.exit_code == 0
+    assert "Suppression cancel order accepted" in result_suppression_cancel.output
     assert result_observability.exit_code == 0
     assert "target_kind" in result_observability.output
     assert result_communications.exit_code == 0
@@ -1638,7 +1718,7 @@ def test_suppressions_from_order_builds_matchers_from_timeline_labels(
                 "created_by": "codex",
                 "summary_ticket_enabled": True,
             }
-            return _json_response(method, url, 200, _suppression_response_payload())
+            return _json_response(method, url, 202, _suppression_action_payload("create"))
         raise AssertionError(f"Unexpected request {method} {url}")
 
     monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request_with_retry_sync)
@@ -1670,4 +1750,124 @@ def test_suppressions_from_order_builds_matchers_from_timeline_labels(
     )
 
     assert result.exit_code == 0
+    assert "Suppression create order accepted" in result.output
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("resource", ["orders", "dishes"])
+def test_cli_status_lists_filter_direct_recipe_orders(
+    resource: str,
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_request_with_retry_sync(**kwargs: object) -> httpx.Response:
+        url = str(kwargs["url"])
+        assert url == f"http://example.test/api/v1/{resource}/status"
+        assert kwargs["method"] == "GET"
+        assert kwargs["params"] == {
+            "limit": 100,
+            "offset": 0,
+            "order_scope": "system",
+            "order_type": "direct_recipe",
+        }
+        return _json_response("GET", url, 200, [])
+
+    monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request_with_retry_sync)
+    result = runner.invoke(
+        cli,
+        [
+            "--url",
+            "http://example.test",
+            "--token",
+            "session-123",
+            "--format",
+            "json",
+            resource,
+            "list",
+            "--order-scope",
+            "system",
+            "--order-type",
+            "direct_recipe",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == []
+
+
+@pytest.mark.parametrize(
+    ("method", "command", "path"),
+    [
+        ("POST", ["create"], "/api/v1/recipes/"),
+        ("PATCH", ["update", "5"], "/api/v1/recipes/5"),
+    ],
+)
+def test_cli_recipe_file_preserves_direct_execution_contract(
+    method: str,
+    command: list[str],
+    path: str,
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    config = {
+        "enabled": True,
+        "input_schema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "additionalProperties": False,
+        },
+    }
+    step = {
+        "ingredient_id": 9,
+        "service_payload": {"name": '{{ run.inputs.name | default "demo" }}'},
+        "service_exec_expected_secs": 10,
+        "service_exec_timeout": 30,
+        "service_exec_expected_outcome": {"result": "ok"},
+    }
+    recipe_file = tmp_path / "recipe.json"
+    recipe_file.write_text(
+        json.dumps(
+            {"name": "demo-recipe", "direct_execution": config, "recipe_ingredients": [step]}
+        )
+    )
+
+    def fake_request_with_retry_sync(**kwargs: object) -> httpx.Response:
+        url = str(kwargs["url"])
+        if url.endswith("/api/v1/service-registry/ingredients/9"):
+            assert kwargs["method"] == "GET"
+            return _json_response("GET", url, 200, _ingredient_payload())
+        assert url == f"http://example.test{path}"
+        assert kwargs["method"] == method
+        request = kwargs["json"]
+        assert isinstance(request, dict)
+        assert request["direct_execution"] == config
+        sent_step = request["recipe_ingredients"][0]
+        assert {key: sent_step[key] for key in step} == step
+        return _json_response(
+            method,
+            url,
+            200,
+            _recipe_detail_minimal_payload()
+            | {
+                "direct_execution": config,
+            },
+        )
+
+    monkeypatch.setattr(client_module, "request_with_retry_sync", fake_request_with_retry_sync)
+    result = runner.invoke(
+        cli,
+        [
+            "--url",
+            "http://example.test",
+            "--token",
+            "session-123",
+            "recipes",
+            *command,
+            "--file",
+            str(recipe_file),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Direct Execution Input Schema" in result.output

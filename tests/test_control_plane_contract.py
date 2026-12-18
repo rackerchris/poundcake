@@ -546,7 +546,7 @@ def test_ui_reporting_surfaces_use_status_routes() -> None:
         '"/api/v1/dishes?limit=100"',
         '"/api/v1/stats"',
         '"/api/v1/observability/activity?limit=10',
-        '"/api/v1/communications/activity?limit=8"',
+        '"/api/v1/communications/activity?',
         '"/api/v1/suppressions?limit=8"',
         "/api/v1/scheduled-tasks?service_type=",
     }
@@ -557,6 +557,9 @@ def test_ui_reporting_surfaces_use_status_routes() -> None:
         '"/api/v1/dishes/status?limit=100&order_scope=operator"',
         '"/api/v1/observability/activity/status?limit=10',
         '"/api/v1/communications/activity/status?limit=8"',
+        '"/api/v1/communications/activity/status?limit=200"',
+        '"/api/v1/recipes/status?limit=200"',
+        '"/api/v1/service-registry/ingredients/status?limit=500"',
         '"/api/v1/suppressions/status?limit=8"',
         "/api/v1/scheduled-tasks/status?service_type=",
     }
@@ -572,7 +575,7 @@ def test_ui_plugin_connection_test_uses_only_saved_adapter_state() -> None:
     assert "/api/v1/scheduled-tasks/${task.id}/run-now" in run_now_mutation
     assert "scheduledTaskStatusRecordSchema" in run_now_mutation
     assert "/test-connection" not in app_source
-    assert "/sync-content" not in run_now_mutation
+    assert "/sync-content" not in app_source
     assert "serializeUiConfig(operatorConfigInput)" not in run_now_mutation
     assert "operatorCredentialInput" not in run_now_mutation
     assert "operatorCredentialKeyIdInput" not in run_now_mutation
@@ -596,6 +599,27 @@ def test_ui_plugin_connection_test_uses_only_saved_adapter_state() -> None:
     assert "task.run_now_label" in app_source
     assert "task.run_now_description" in app_source
     assert 'identity.includes("sync")' not in app_source
+
+    catalog_mutation = app_source.split("const syncContentMutation = useMutation({", 1)[1]
+    catalog_mutation = catalog_mutation.split("const reloadPrometheusMutation", 1)[0]
+    assert '"/api/v1/scheduled-tasks/status?service_type=genestack_monitoring"' in app_source
+    assert "plugin-content-sync:genestack_monitoring" in app_source
+    assert "/api/v1/scheduled-tasks/${task.id}/run-now" in catalog_mutation
+    assert "scheduledTaskStatusRecordSchema" in catalog_mutation
+
+
+def test_ui_suppression_mutations_consume_order_receipts() -> None:
+    app_source = Path("ui/src/App.tsx").read_text()
+    assert (
+        'apiPost("/api/v1/suppressions", operatorActionAcceptedResponseSchema, request)'
+        in app_source
+    )
+    assert (
+        "apiPost(`/api/v1/suppressions/${suppression.id}/cancel`, operatorActionAcceptedResponseSchema)"
+        in app_source
+    )
+    assert "Suppression create order ${result.order_id} accepted." in app_source
+    assert "Suppression cancel order ${result.order_id} accepted." in app_source
 
 
 def test_ui_form_numeric_values_match_api_contracts() -> None:

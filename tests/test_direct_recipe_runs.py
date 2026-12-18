@@ -24,7 +24,7 @@ from api.models.models import RecipeIngredient, ServicePlugin
 from api.schemas.schemas import OrderUpdate
 from api.plugins.contract import ServicePluginContractError
 from api.services import adapter_runtime
-from api.services.auth_service import _service_allowed_path
+from api.services.auth_service import AuthContext, _service_allowed_path
 from api.services.direct_recipe_inputs import resolve_input_template_defaults, validate_input_schema
 from api.services.dish_planner import build_step_payload
 from api.services.plugin_bootstrap import (
@@ -318,6 +318,32 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
             return await client.request(method, route, content=content, headers=headers)
 
         assert (await client.post(path, headers={"Accept": "text/html"})).status_code == 401
+        assert (await client.get(f"{path}/1", headers={"Accept": "text/html"})).status_code == 401
+        human_admin = AuthContext(
+            provider="local",
+            subject_id="admin",
+            username="admin",
+            display_name="Admin",
+            groups=[],
+            role="admin",
+            principal_type="user",
+            is_superuser=True,
+            permissions=[],
+        )
+
+        async def rehydrate_human(_db, token):
+            assert token == "test-human-session"
+            return human_admin, None
+
+        with monkeypatch.context() as human:
+            human.setattr(auth, "rehydrate_session_context", rehydrate_human)
+            human_headers = {"Cookie": "session_token=test-human-session"}
+            assert (
+                await client.post(
+                    path, json=body, headers={**human_headers, "Idempotency-Key": key}
+                )
+            ).status_code == 403
+            assert (await client.get(f"{path}/1", headers=human_headers)).status_code == 403
         assert (
             await signed("POST", path, dishwasher_credentials, body, key=key)
         ).status_code == 403
@@ -360,6 +386,7 @@ async def test_direct_recipe_runs_through_database_and_cook(direct_database, mon
         assert (await signed("POST", path, owner, body)).status_code == 422
         monkeypatch.setattr(settings, "auth_enabled", False)
         assert (await signed("POST", path, owner, body, key=key)).status_code == 403
+        assert (await signed("GET", f"{path}/1", owner)).status_code == 403
         monkeypatch.setattr(settings, "auth_enabled", True)
         async with sessions() as session:
             assert await session.scalar(select(func.count()).select_from(DirectRecipeRun)) == 0

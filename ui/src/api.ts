@@ -69,9 +69,10 @@ export async function apiFetch<T>(
   path: string,
   schema: z.ZodType<T>,
   init: RequestInit = {},
-  options: { allowUnauthorized?: boolean } = {},
+  options: { allowUnauthorized?: boolean; useSession?: boolean } = {},
 ): Promise<T> {
-  await _maybeRefresh();
+  const useSession = options.useSession !== false;
+  if (useSession) await _maybeRefresh();
 
   const response = await fetch(path, {
     credentials: "same-origin",
@@ -80,9 +81,10 @@ export async function apiFetch<T>(
       ...(init.headers || {}),
     },
     ...init,
+    ...(!useSession && { credentials: "omit", redirect: "error", cache: "no-store" }),
   });
 
-  if (response.status === 401 && !options.allowUnauthorized) {
+  if (response.status === 401 && useSession && !options.allowUnauthorized) {
     redirectToLogin();
     throw new ApiError("Authentication required", 401, null);
   }

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from shared.types import JSONObject
 
+import json
+import re
 from pathlib import Path
 from typing import Any
 
 import click
 
-from cli.client import PoundCakeClient, PoundCakeClientError
+from cli.client import PoundCakeClient, PoundCakeClientError, RecipeAutomationCredential
 from cli.commands.common import (
     build_preview_changes,
     compact_update_payload,
@@ -51,10 +53,17 @@ def _recipe_detail_table(item: JSONObject) -> str:
                     "description": item.get("description"),
                     "enabled": item.get("enabled"),
                     "clear_timeout_sec": item.get("clear_timeout_sec"),
+                    "direct_execution_enabled": (item.get("direct_execution") or {}).get(
+                        "enabled", False
+                    ),
                     "communications_mode": communications.get("mode"),
                     "communications_source": communications.get("effective_source"),
                     "updated_at": item.get("updated_at"),
                 },
+            ),
+            (
+                "Direct Execution Input Schema",
+                (item.get("direct_execution") or {}).get("input_schema") or {},
             ),
             (
                 "Communication Routes",
@@ -139,10 +148,19 @@ def _normalize_recipe_step(step: JSONObject, *, index: int) -> JSONObject:
         "on_success": step.get("on_success", "continue"),
         "parallel_group": int(step.get("parallel_group", 0)),
         "depth": int(step.get("depth", 0)),
+        "service_payload": step.get("service_payload", step.get("execution_payload_override")),
+        "service_payload_from_order": step.get("service_payload_from_order", False),
         "service_exec_parameters_override": step.get(
             "service_exec_parameters_override",
             step.get("execution_parameters_override"),
         ),
+        "service_exec_expected_secs": step.get(
+            "service_exec_expected_secs", step.get("expected_duration_sec_override")
+        ),
+        "service_exec_timeout": step.get(
+            "service_exec_timeout", step.get("timeout_duration_sec_override")
+        ),
+        "service_exec_expected_outcome": step.get("service_exec_expected_outcome"),
         "run_phase": step.get("run_phase", "both"),
         "run_condition": step.get("run_condition", "always"),
     }
@@ -276,6 +294,89 @@ def recipes() -> None:
     """Manage recipes."""
 
 
+def _load_automation_credential(path: Path) -> RecipeAutomationCredential:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        key_id, secret = data["hmac_key_id"], data["hmac_secret"]
+        if (
+            not isinstance(key_id, str)
+            or not re.fullmatch(r"[!-~]+", key_id)
+            or not isinstance(secret, str)
+            or not secret.strip()
+        ):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError):
+        raise click.BadParameter(
+            "Expected an exported recipe automation credential", param_hint="--credential-file"
+        ) from None
+    return RecipeAutomationCredential(key_id, secret)
+
+
+@recipes.command("run")
+@click.argument("recipe_id", type=click.IntRange(1, 2147483647))
+@click.option(
+    "--credential-file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True
+)
+@click.option(
+    "--idempotency-key", required=True, help="Reuse this key when retrying the same inputs."
+)
+@click.option(
+    "--inputs-file",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="JSON object containing recipe inputs. Defaults to an empty object.",
+)
+@click.pass_context
+def run_recipe(
+    ctx: click.Context,
+    recipe_id: int,
+    credential_file: Path,
+    idempotency_key: str,
+    inputs_file: Path | None,
+) -> None:
+    """Submit a direct run using a recipe automation identity."""
+    credential = _load_automation_credential(credential_file)
+    inputs: JSONObject = {}
+    if inputs_file is not None:
+        try:
+            inputs = (
+                parse_json_object(inputs_file.read_text(encoding="utf-8"), "Recipe inputs") or {}
+            )
+        except OSError as exc:
+            raise click.FileError(str(inputs_file), hint=str(exc)) from exc
+        except UnicodeError:
+            raise click.BadParameter(
+                "Recipe inputs must be UTF-8 JSON", param_hint="--inputs-file"
+            ) from None
+    try:
+        receipt = get_client(ctx).submit_direct_recipe_run(
+            recipe_id, credential, idempotency_key=idempotency_key, inputs=inputs
+        )
+    except PoundCakeClientError as exc:
+        print_error(f"Failed to submit direct recipe run: {exc}")
+        raise click.Abort() from exc
+    print_output(receipt, get_output_format(ctx))
+
+
+@recipes.command("run-status")
+@click.argument("recipe_id", type=click.IntRange(1, 2147483647))
+@click.argument("order_id", type=click.IntRange(1, 2147483647))
+@click.option(
+    "--credential-file", type=click.Path(exists=True, dir_okay=False, path_type=Path), required=True
+)
+@click.pass_context
+def show_recipe_run_status(
+    ctx: click.Context, recipe_id: int, order_id: int, credential_file: Path
+) -> None:
+    """Read direct run status as the submitting automation identity."""
+    credential = _load_automation_credential(credential_file)
+    try:
+        status = get_client(ctx).get_direct_recipe_run(recipe_id, order_id, credential)
+    except PoundCakeClientError as exc:
+        print_error(f"Failed to read direct recipe run status: {exc}")
+        raise click.Abort() from exc
+    print_output(status, get_output_format(ctx))
+
+
 @recipes.command("list")
 @click.option("--name", default=None)
 @click.option("--enabled", "enabled_filter", flag_value=True, default=None)
@@ -402,7 +503,7 @@ def recipe_ingredient_status(ctx: click.Context, recipe_id: int) -> None:
     "--file",
     type=click.Path(exists=True, path_type=Path),
     default=None,
-    help="JSON or YAML recipe payload",
+    help="JSON or YAML recipe payload, including optional direct_execution configuration",
 )
 @click.option("--name", default=None)
 @click.option("--description", default=None)
@@ -498,7 +599,7 @@ def create_recipe(
     "--file",
     type=click.Path(exists=True, path_type=Path),
     default=None,
-    help="JSON or YAML recipe payload",
+    help="JSON or YAML recipe payload, including optional direct_execution configuration",
 )
 @click.option("--name", default=None)
 @click.option("--description", default=None)

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from shared.types import JSONObject
 
-from dataclasses import dataclass
+import json
+import re
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional, TypeVar, cast
 
@@ -24,6 +26,9 @@ from api.schemas.schemas import (
     CommunicationPolicyResponse,
     CommunicationPolicyUpdate,
     DeleteResponse,
+    DirectRecipeRunReceipt,
+    DirectRecipeRunRequest,
+    DirectRecipeRunStatus,
     DishIngredientResponse,
     DeviceAuthorizationPollRequest,
     DeviceAuthorizationPollResponse,
@@ -72,7 +77,9 @@ from api.schemas.schemas import (
     SuppressionUpdate,
 )
 from api.core.http_client import request_with_retry_sync
+from api.types import OrderScope, OrderType
 from cli.session import SessionStore, StoredSession
+from shared.internal_hmac import build_internal_hmac_headers
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -83,6 +90,14 @@ class PoundCakeClientError(RuntimeError):
 
 class NotFoundError(PoundCakeClientError):
     """Raised when a requested resource cannot be found."""
+
+
+@dataclass(frozen=True)
+class RecipeAutomationCredential:
+    """Signing credential exported for one recipe automation identity."""
+
+    key_id: str
+    secret: str = field(repr=False)
 
 
 @dataclass
@@ -594,11 +609,8 @@ class PoundCakeClient:
         return self._validate_model(payload, HealthResponse, "Unexpected health response format")
 
     def ready(self) -> HealthResponse:
-        resp = httpx.get(f"{self.base_url}/api/v1/ready", timeout=10.0)
-        resp.raise_for_status()
-        return self._validate_model(
-            resp.json(), HealthResponse, "Unexpected readiness response format"
-        )
+        payload = self._request("GET", "/api/v1/ready")
+        return self._validate_model(payload, HealthResponse, "Unexpected readiness response format")
 
     def health_status(self) -> HealthResponse:
         payload = self._request("GET", "/api/v1/health/status")
@@ -656,6 +668,8 @@ class PoundCakeClient:
         alert_status: Optional[str] = None,
         alert_group_name: Optional[str] = None,
         req_id: Optional[str] = None,
+        order_scope: OrderScope | None = None,
+        order_type: OrderType | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[OrderStatusResponse]:
@@ -668,6 +682,10 @@ class PoundCakeClient:
             params["alert_group_name"] = alert_group_name
         if req_id:
             params["req_id"] = req_id
+        if order_scope is not None:
+            params["order_scope"] = order_scope
+        if order_type is not None:
+            params["order_type"] = order_type
         payload = self._request("GET", "/api/v1/orders/status", params=params)
         return self._validate_list(
             payload,
@@ -803,7 +821,7 @@ class PoundCakeClient:
             "Unexpected suppression response format",
         )
 
-    def create_suppression(self, payload: JSONObject) -> SuppressionResponse:
+    def create_suppression(self, payload: JSONObject) -> OperatorActionAcceptedResponse:
         request_payload = self._validate_request_payload(
             payload,
             SuppressionCreate,
@@ -812,19 +830,21 @@ class PoundCakeClient:
         response = self._request("POST", "/api/v1/suppressions", json=request_payload)
         return self._validate_model(
             response,
-            SuppressionResponse,
+            OperatorActionAcceptedResponse,
             "Unexpected create suppression response format",
         )
 
-    def cancel_suppression(self, suppression_id: int) -> SuppressionResponse:
+    def cancel_suppression(self, suppression_id: int) -> OperatorActionAcceptedResponse:
         response = self._request("POST", f"/api/v1/suppressions/{suppression_id}/cancel")
         return self._validate_model(
             response,
-            SuppressionResponse,
+            OperatorActionAcceptedResponse,
             "Unexpected cancel suppression response format",
         )
 
-    def update_suppression(self, suppression_id: int, payload: JSONObject) -> SuppressionResponse:
+    def update_suppression(
+        self, suppression_id: int, payload: JSONObject
+    ) -> OperatorActionAcceptedResponse:
         request_payload = self._validate_request_payload(
             payload,
             SuppressionUpdate,
@@ -835,7 +855,7 @@ class PoundCakeClient:
         )
         return self._validate_model(
             response,
-            SuppressionResponse,
+            OperatorActionAcceptedResponse,
             "Unexpected suppression update response format",
         )
 
@@ -853,6 +873,8 @@ class PoundCakeClient:
         *,
         processing_status: Optional[str] = None,
         order_id: Optional[int] = None,
+        order_scope: OrderScope | None = None,
+        order_type: OrderType | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[DishStatusResponse]:
@@ -861,6 +883,10 @@ class PoundCakeClient:
             params["processing_status"] = processing_status
         if order_id is not None:
             params["order_id"] = order_id
+        if order_scope is not None:
+            params["order_scope"] = order_scope
+        if order_type is not None:
+            params["order_type"] = order_type
         payload = self._request("GET", "/api/v1/dishes/status", params=params)
         return self._validate_list(
             payload,
@@ -955,6 +981,87 @@ class PoundCakeClient:
         )
 
     # Workflows / recipes
+    def _request_direct_recipe(
+        self,
+        method: str,
+        path: str,
+        credential: RecipeAutomationCredential,
+        *,
+        body: bytes = b"",
+        idempotency_key: str | None = None,
+    ) -> Any:
+        url = self._resolve_url(path)
+        headers = build_internal_hmac_headers(
+            key_id=credential.key_id,
+            secret=credential.secret,
+            method=method,
+            url_or_path=url,
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
+        try:
+            response = httpx.request(
+                method, url, headers=headers, content=body, timeout=30.0, follow_redirects=False
+            )
+        except httpx.RequestError as exc:
+            raise PoundCakeClientError(f"Direct recipe request failed: {exc}") from exc
+        if not response.is_success:
+            error = NotFoundError if response.status_code == 404 else PoundCakeClientError
+            if response.is_redirect:
+                raise error(f"HTTP {response.status_code}: Use the API's final base URL")
+            raise error(f"HTTP {response.status_code}: {self._extract_error_detail(response)}")
+        try:
+            return self._decode_body(response)
+        except ValueError as exc:
+            raise PoundCakeClientError("Invalid JSON in direct recipe response") from exc
+
+    def submit_direct_recipe_run(
+        self,
+        recipe_id: int,
+        credential: RecipeAutomationCredential,
+        *,
+        idempotency_key: str,
+        inputs: JSONObject,
+    ) -> DirectRecipeRunReceipt:
+        if not re.fullmatch(r"[!-~]{1,128}", idempotency_key):
+            raise PoundCakeClientError(
+                "Idempotency key must contain 1 to 128 printable ASCII characters without spaces"
+            )
+        try:
+            request = DirectRecipeRunRequest(inputs=inputs)
+            body = json.dumps(
+                request.model_dump(mode="python"),
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise PoundCakeClientError(
+                "Run inputs must be a JSON object with valid JSON values"
+            ) from exc
+        payload = self._request_direct_recipe(
+            "POST",
+            f"/api/v1/recipes/{recipe_id}/runs",
+            credential,
+            body=body,
+            idempotency_key=idempotency_key,
+        )
+        return self._validate_model(
+            payload, DirectRecipeRunReceipt, "Unexpected direct recipe receipt"
+        )
+
+    def get_direct_recipe_run(
+        self, recipe_id: int, order_id: int, credential: RecipeAutomationCredential
+    ) -> DirectRecipeRunStatus:
+        payload = self._request_direct_recipe(
+            "GET", f"/api/v1/recipes/{recipe_id}/runs/{order_id}", credential
+        )
+        return self._validate_model(
+            payload, DirectRecipeRunStatus, "Unexpected direct recipe status"
+        )
+
     def list_recipes(
         self,
         *,

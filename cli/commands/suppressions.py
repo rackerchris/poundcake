@@ -238,7 +238,7 @@ def create_suppression(
     matcher_value: str | None,
     matcher_json: tuple[str, ...],
 ) -> None:
-    """Create a suppression window."""
+    """Queue creation of a suppression window."""
     client = get_client(ctx)
     output_format = get_output_format(ctx)
     try:
@@ -255,7 +255,7 @@ def create_suppression(
             "summary_ticket_enabled": summary_ticket_enabled,
         }
         response = client.create_suppression(payload)
-        print_output(response, output_format, table_renderer=_suppression_detail_table)
+        print_output(response, output_format)
     except (click.BadParameter, PoundCakeClientError) as exc:
         print_error(f"Failed to create suppression: {exc}")
         raise click.Abort() from exc
@@ -304,7 +304,7 @@ def create_suppression_from_order(
             "summary_ticket_enabled": summary_ticket_enabled,
         }
         response = client.create_suppression(payload)
-        print_output(response, output_format, table_renderer=_suppression_detail_table)
+        print_output(response, output_format)
     except (click.BadParameter, PoundCakeClientError) as exc:
         print_error(f"Failed to create suppression from order: {exc}")
         raise click.Abort() from exc
@@ -314,7 +314,7 @@ def create_suppression_from_order(
 @click.argument("suppression_id", type=int)
 @click.pass_context
 def cancel_suppression(ctx: click.Context, suppression_id: int) -> None:
-    """Cancel a suppression window."""
+    """Queue cancellation of a suppression window."""
     client = get_client(ctx)
     output_format = get_output_format(ctx)
     try:
@@ -365,7 +365,7 @@ def update_suppression(
     matcher_value: str | None,
     matcher_json: tuple[str, ...],
 ) -> None:
-    """Update a suppression window."""
+    """Queue an update to a suppression window."""
     client = get_client(ctx)
     output_format = get_output_format(ctx)
     try:
@@ -390,7 +390,7 @@ def update_suppression(
         if not payload:
             raise click.BadParameter("No update fields provided")
         response = client.update_suppression(suppression_id, payload)
-        print_output(response, output_format, table_renderer=_suppression_detail_table)
+        print_output(response, output_format)
     except (click.BadParameter, PoundCakeClientError) as exc:
         print_error(f"Failed to update suppression: {exc}")
         raise click.Abort() from exc
